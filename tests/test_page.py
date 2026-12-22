@@ -133,7 +133,8 @@ class BrowserTests(unittest.TestCase):
         expect(page).to_have_url(url+"#methods")
         expect(methods).to_be_visible()
         expect(home).to_be_visible()
-        expect(methods.locator("#methodsList")).to_be_empty()
+        expect(methods.locator("#methodsList")).not_to_be_empty()
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         page.go_back()
         expect(organs).to_be_visible()
         organs.get_by_text("← 뒤로").click()
@@ -183,6 +184,7 @@ class BrowserTests(unittest.TestCase):
         page.reload()
         cell.click()
         expect(row).to_have_count(0)
+        self.methods_flow(page, cell)
         page.locator("#tab-methods").click()
         home.click()
         expect(cal).to_be_visible()
@@ -210,6 +212,89 @@ class BrowserTests(unittest.TestCase):
         expect(direct).to_have_url(url)
         direct.close()
 
+    def methods_flow(self, page, cell):
+        page.locator("#tab-methods").click()
+        methods = page.locator("#panel-methods")
+        cards = methods.locator(".method-card")
+        first = methods.locator(".method-part[data-part='1']")
+        second = methods.locator(".method-part[data-part='2']")
+        expect(first.locator("h3")).to_have_text("① 기초 · 실전 공법")
+        expect(second.locator("h3")).to_contain_text("② 본수련")
+        self.assertEqual(
+            [int(text.split("장")[0]) for text in first.locator("h4").all_text_contents()],
+            [2, 3, 4, 5, 6, 7, 8, 9, 11],
+        )
+        self.assertEqual(
+            [int(text.split("단계")[0]) for text in second.locator("h4").all_text_contents()],
+            [1, 2, 3, 4, 5],
+        )
+        expect(cards).to_have_count(35)
+        self.assertEqual(
+            second.locator("[data-method-id*='-m'] h5").all_text_contents(),
+            ["1법 필배음양", "2법 취산수화", "3법 교구용호", "4법 소련단약",
+             "5법 주후비금정", "6법 옥액환단", "7법 금액환단", "8법 조원연기",
+             "9법 내관교환", "10법 초탈분형"],
+        )
+        search = methods.locator("#methodSearch")
+        search.fill("금액")
+        expect(cards).to_have_count(1)
+        expect(cards.locator("h5")).to_have_text("7법 금액환단")
+        search.fill("金液")
+        expect(cards).to_have_count(1)
+        search.fill("천강보")
+        expect(cards.locator("h5")).to_have_text("천강칠성보")
+        search.fill("없는 공법")
+        expect(methods.locator("#methodsList")).to_have_text("찾는 공법이 없어요")
+        search.fill("")
+        methods.get_by_role("button", name="② 본수련").click()
+        expect(first).to_have_count(0)
+        expect(cards).to_have_count(15)
+        methods.get_by_role("button", name="전체").click()
+        methods.get_by_label("여단신공 보이기").uncheck()
+        expect(first.locator("h4").filter(has_text="11장")).to_have_count(0)
+        expect(cards).to_have_count(33)
+        methods.get_by_label("기본 목록 보이기").uncheck()
+        expect(cards).to_have_count(0)
+        methods.get_by_label("여단신공 보이기").check()
+        expect(cards).to_have_count(2)
+        methods.get_by_label("기본 목록 보이기").check()
+        card = cards.locator("h5").filter(has_text="필배음양").locator("..")
+        expect(card.locator(".method-date")).to_contain_text("1일 계획에 넣어요")
+        card.get_by_label("개인 메모").fill("시험")
+        card.get_by_role("button", name="달력 계획에 추가").click()
+        expect(card.locator(".method-feedback")).to_contain_text("1일 계획에 넣었어요")
+        methods.locator(".tab-back").click()
+        expect(page.locator("#panel-cal")).to_be_visible()
+        expect(cell.locator(".plan-marker")).to_have_text("●")
+        expect(page.locator(".plan-item")).to_contain_text("필배음양")
+        page.reload()
+        cell.click()
+        expect(cell.locator(".plan-marker")).to_have_text("●")
+        expect(page.locator(".plan-item")).to_contain_text("필배음양")
+        add = page.locator("#planAdd")
+        add.get_by_label("공법에서 고르기").select_option(label="천강칠성보")
+        expect(add.get_by_label("제목")).to_have_value("천강칠성보")
+        add.get_by_text("더하기").click()
+        expect(page.locator(".plan-item")).to_have_count(2)
+        expect(page.locator(".plan-item").nth(1)).to_contain_text("천강칠성보")
+        stored = page.evaluate("""() => JSON.parse(localStorage.getItem('yyhcal.plans.v1'))""")
+        self.assertEqual(
+            [item["methodId"] for items in stored.values() for item in items],
+            ["p2-s2-m1", "p1-ch3-seven-stars"],
+        )
+        row = page.locator(".plan-item").nth(1)
+        row.locator(".plan-text").click()
+        row.get_by_label("메모").fill("시험")
+        row.get_by_text("저장", exact=True).click()
+        stored = page.evaluate("""() => JSON.parse(localStorage.getItem('yyhcal.plans.v1'))""")
+        self.assertEqual(next(iter(stored.values()))[1]["methodId"], "p1-ch3-seven-stars")
+        page.locator("#tab-methods").click()
+        expect(card.get_by_label("개인 메모")).to_have_value("시험")
+        page.reload()
+        expect(card.get_by_label("개인 메모")).to_have_value("시험")
+        methods.locator(".tab-back").click()
+        expect(page.locator("#panel-cal")).to_be_visible()
+
     def test_storage_unavailable(self):
         context = self.browser.new_context()
         self.addCleanup(context.close)
@@ -224,6 +309,13 @@ class BrowserTests(unittest.TestCase):
         page.locator("#planAdd").get_by_text("더하기").click()
         expect(page.locator(".plan-item")).to_contain_text("시험")
         expect(page.locator("#planWarning")).to_be_visible()
+        page.locator("#tab-methods").click()
+        expect(page.locator("#methodWarning")).to_be_visible()
+        card = page.locator(".method-card").first
+        card.get_by_label("개인 메모").fill("시험")
+        expect(page.locator("#methodWarning")).to_be_visible()
+        card.get_by_role("button", name="달력 계획에 추가").click()
+        expect(card.locator(".method-feedback")).to_contain_text("저장되지 않아요")
 
     def test_mobile(self):
         self.flow(390, 844)

@@ -172,7 +172,7 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .plan-marker{position:absolute;top:5px;right:3px;color:var(--wood);font-size:11px;line-height:1}
 .plan-form{display:grid;gap:8px;margin-top:12px}
 .plan-form label{display:grid;gap:4px;font-size:13px}
-.plan-form input,.plan-form textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px}
+.plan-form input,.plan-form textarea,.plan-form select,.methods input[type="search"],.methods textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px}
 .plan-form button,.plan-delete{background:var(--soft);border-radius:8px;padding:8px;font-size:13px}
 .plan-form button[type="submit"]{background:var(--ink);color:var(--surface)}
 .plan-list{list-style:none;padding:0;margin:0}
@@ -182,7 +182,20 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .plan-text small{display:block;color:var(--muted)}
 .plan-item.done .plan-text{text-decoration:line-through;color:var(--muted)}
 .plan-item .plan-form{grid-column:1/-1}
-.storage-warning{color:var(--fire);font-size:13px}
+.storage-warning,.methods .storage-warning{color:var(--fire);font-size:13px}
+.method-filters{display:grid;gap:10px;margin-bottom:16px;font-size:13px}
+.method-parts,.method-toggles{display:flex;flex-wrap:wrap;gap:8px}
+.method-parts button,.method-add{border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
+.method-parts button[aria-pressed="true"],.method-add{background:var(--ink);color:var(--surface)}
+.method-toggles input{accent-color:var(--wood)}
+.method-part h3{font-size:16px;margin:22px 0 10px}
+.method-group h4{font-size:14px;margin:16px 0 8px;color:var(--muted)}
+.method-card{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0}
+.method-card h5{font-size:16px;margin:0 0 6px}
+.method-card label{display:grid;gap:4px;font-size:13px;margin-bottom:10px}
+.method-card textarea{background:var(--surface);resize:vertical}
+.method-card .method-date{margin:8px 0 0}
+.method-feedback{font-size:13px;color:var(--wood);margin-left:8px}
 </style>
 </head>
 <body>
@@ -248,7 +261,20 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
     <button class="tab-back">← 뒤로</button>
     <section class="methods">
       <h2>수련방법</h2>
-      <p>수련방법은 앞으로 이곳에 하나씩 더해 갑니다.</p>
+      <p>영보통지능내공술과 영보필법의 수련 체계</p>
+      <div class="method-filters">
+        <div class="method-parts" role="group" aria-label="수련 부분">
+          <button type="button" data-part="all" aria-pressed="true">전체</button>
+          <button type="button" data-part="1" aria-pressed="false">① 기초·실전</button>
+          <button type="button" data-part="2" aria-pressed="false">② 본수련</button>
+        </div>
+        <label>공법 검색<input id="methodSearch" type="search" placeholder="공법이나 장 이름"></label>
+        <div class="method-toggles">
+          <label><input id="methodBasic" type="checkbox" checked>기본 목록 보이기</label>
+          <label><input id="methodWomen" type="checkbox" checked>여단신공 보이기</label>
+        </div>
+      </div>
+      <p id="methodWarning" class="storage-warning" role="status" hidden>이 브라우저에서는 개인 메모가 저장되지 않아요</p>
       <div id="methodsList"></div>
     </section>
   </div>
@@ -1426,6 +1452,19 @@ function planForm(item,onSave,onCancel){
   form.className='plan-form';
   form.innerHTML='<label>제목<input name="title" required></label><label>시간<input name="time" placeholder="06:00 또는 아침"></label><label>메모<textarea name="memo" rows="2"></textarea></label>';
   for(const field of ['title','time','memo']) form.elements[field].value=item?item[field]:'';
+  const label=document.createElement('label');
+  label.textContent='공법에서 고르기';
+  const picker=document.createElement('select');
+  picker.append(new Option('직접 입력',''));
+  for(const method of methods)picker.append(new Option(method.title,method.id));
+  let methodId=item?.methodId;
+  picker.value=methodId||'';
+  picker.onchange=()=>{
+    methodId=picker.value||undefined;
+    if(methodId)form.elements.title.value=methods.find(method=>method.id===methodId).title;
+  };
+  form.elements.title.oninput=()=>{methodId=undefined;picker.value='';};
+  label.append(picker);form.prepend(label);
   const submit=document.createElement('button');
   submit.type='submit';submit.textContent=item?'저장':'더하기';form.append(submit);
   if(onCancel){
@@ -1436,7 +1475,9 @@ function planForm(item,onSave,onCancel){
     event.preventDefault();
     const title=form.elements.title.value.trim();
     if(!title){form.elements.title.focus();return;}
-    onSave({title,time:form.elements.time.value.trim(),memo:form.elements.memo.value.trim(),done:item?item.done:false});
+    const value={title,time:form.elements.time.value.trim(),memo:form.elements.memo.value.trim(),done:item?item.done:false};
+    if(methodId)value.methodId=methodId;
+    onSave(value);
   };
   return form;
 }
@@ -1445,6 +1486,7 @@ function renderPlan(){
   byId('planTitle').textContent=`${m}월 ${d}일 수련 계획`;
   byId('planContext').textContent=`${STEM[i%10]}${BR[i%12]}일 (${gzKo(i)}일) · ${e.k}(${e.h})`;
   byId('planWarning').hidden=plansStored;
+  document.querySelectorAll('.method-date').forEach(node=>node.textContent=methodDateText()+' 계획에 넣어요');
   const items=plans[key]||[], list=byId('planList');
   list.replaceChildren();
   function update(){
@@ -1470,13 +1512,125 @@ function renderPlan(){
   });
   byId('planAdd').replaceChildren(planForm(null,item=>{items.push(item);update();}));
 }
-const methods=[];
+// 공법 id는 개인 메모 및 수련 계획과 연결되므로 유지한다.
+function method(id,part,group,title,count='',original='',women=false,body=''){
+  return {id,part,group,title,count,original,women,body};
+}
+const methods=[
+  method('p1-ch2-fixed-steps',1,'2장 평형공','고정보법','8가지'),
+  method('p1-ch2-moving-steps',1,'2장 평형공','활동보법','2가지'),
+  method('p1-ch2-wuji',1,'2장 평형공','무극장'),
+  method('p1-ch3-seven-stars',1,'3장 천강보','천강칠성보'),
+  method('p1-ch4-flat-3',1,'4장 자연환기법','평보 · 3보공'),
+  method('p1-ch4-flat-6',1,'4장 자연환기법','평보 · 6보공'),
+  method('p1-ch4-single-3',1,'4장 자연환기법','단폐기 · 3보공'),
+  method('p1-ch4-single-6',1,'4장 자연환기법','단폐기 · 6보공'),
+  method('p1-ch4-double-3',1,'4장 자연환기법','쌍폐기 · 3보공'),
+  method('p1-ch4-double-6',1,'4장 자연환기법','쌍폐기 · 6보공'),
+  method('p1-ch5-hand',1,'5장 수공','수공','9식'),
+  method('p1-ch6-organs',1,'6장 오행지리','장상'),
+  method('p1-ch6-directions',1,'6장 오행지리','오행주향'),
+  method('p1-ch6-qi',1,'6장 오행지리','오행오기도'),
+  method('p1-ch7-meridians',1,'7장 외오행개맥공','외오행개맥공','10가지'),
+  method('p1-ch8-human',1,'8장 인선입문','인선입문','12법'),
+  method('p1-ch9-secret',1,'9장 계능계지','관규비결'),
+  method('p1-ch9-inner',1,'9장 계능계지','내공선','5가지'),
+  method('p1-ch11-women',1,'11장 여단신공','여단신공','12법','',true),
+  method('p1-ch11-treatment',1,'11장 여단신공','치경병법','','',true),
+  method('p2-s1',2,'1단계 연신섭기','연신섭기'),
+  method('p2-s2',2,'2단계 연정화기·인선공','연정화기·인선공','17단'),
+  method('p2-s2-m1',2,'2단계 연정화기·인선공','필배음양','','匹配陰陽'),
+  method('p2-s2-m2',2,'2단계 연정화기·인선공','취산수화','','聚散水火'),
+  method('p2-s2-m3',2,'2단계 연정화기·인선공','교구용호','','交媾龍虎'),
+  method('p2-s2-m4',2,'2단계 연정화기·인선공','소련단약','','燒煉丹藥'),
+  method('p2-s3',2,'3단계 연기화신·지선공','연기화신·지선공','16단'),
+  method('p2-s3-m5',2,'3단계 연기화신·지선공','주후비금정','','肘後飛金晶'),
+  method('p2-s3-m6',2,'3단계 연기화신·지선공','옥액환단','','玉液還丹'),
+  method('p2-s3-m7',2,'3단계 연기화신·지선공','금액환단','','金液還丹'),
+  method('p2-s4',2,'4단계 연신환허·천선공','연신환허·천선공','12단'),
+  method('p2-s4-m8',2,'4단계 연신환허·천선공','조원연기','','朝元煉氣'),
+  method('p2-s4-m9',2,'4단계 연신환허·천선공','내관교환','','內觀交換'),
+  method('p2-s4-m10',2,'4단계 연신환허·천선공','초탈분형','','超脫分形'),
+  method('p2-s5',2,'5단계 연허합도','연허합도')
+];
+const METHOD_NOTES_KEY='yyhcal.methodNotes.v1';
+let methodNotes={}, methodPart='all';
+function loadMethodNotes(){
+  try{
+    const raw=localStorage.getItem(METHOD_NOTES_KEY);
+    if(raw)methodNotes=JSON.parse(raw);
+    if(!methodNotes||typeof methodNotes!=='object'||Array.isArray(methodNotes))throw new Error('notes');
+  }catch(err){methodNotes={};byId('methodWarning').hidden=false;}
+}
+function saveMethodNote(id,value){
+  methodNotes[id]=value;
+  try{
+    localStorage.setItem(METHOD_NOTES_KEY,JSON.stringify(methodNotes));
+    byId('methodWarning').hidden=true;
+  }catch(err){byId('methodWarning').hidden=false;}
+}
+function methodDateText(){return `${sel.y}년 ${sel.m}월 ${sel.d}일`;}
+function methodCard(method){
+  const card=document.createElement('article');
+  card.className='method-card';card.dataset.methodId=method.id;
+  const title=document.createElement('h5');
+  const law=method.id.match(/-m(\d+)$/);
+  title.textContent=(law?law[1]+'법 ':'')+method.title;
+  const meta=document.createElement('p');
+  meta.textContent=[method.group,method.original,method.count].filter(Boolean).join(' · ');
+  const body=document.createElement('p');
+  body.textContent=method.body||'본문 요약은 다음 단계에서 채웁니다';
+  const label=document.createElement('label');label.textContent='개인 메모';
+  const note=document.createElement('textarea');note.rows=2;note.value=methodNotes[method.id]||'';
+  note.oninput=()=>saveMethodNote(method.id,note.value);
+  label.append(note);
+  const date=document.createElement('p');date.className='method-date';date.textContent=methodDateText()+' 계획에 넣어요';
+  const add=document.createElement('button');add.type='button';add.className='method-add';add.textContent='달력 계획에 추가';
+  const feedback=document.createElement('span');feedback.className='method-feedback';feedback.setAttribute('role','status');
+  let timer;
+  add.onclick=()=>{
+    const key=dateKey(sel);
+    (plans[key]??=[]).push({title:method.title,time:'',memo:'',done:false,methodId:method.id});
+    savePlans();renderPlan();renderCal();
+    feedback.textContent=methodDateText()+' 계획에 넣었어요'+(plansStored?'':' · 저장되지 않아요');
+    clearTimeout(timer);timer=setTimeout(()=>feedback.textContent='',3500);
+  };
+  card.append(title,meta,body,label,add,feedback,date);
+  return card;
+}
 function renderMethods(){
   const list=byId('methodsList');list.replaceChildren();
-  methods.forEach(method=>{
-    const card=document.createElement('article'), title=document.createElement('h3'), body=document.createElement('p');
-    title.textContent=method.title;body.textContent=method.body;card.append(title,body);list.append(card);
+  const query=byId('methodSearch').value.trim().toLowerCase();
+  const filtered=methods.filter(method=>
+    (methodPart==='all'||methodPart===String(method.part))&&
+    byId(method.women?'methodWomen':'methodBasic').checked&&
+    [method.title,method.original,method.group].some(value=>value.toLowerCase().includes(query)));
+  for(const [part,name] of [[1,'① 기초 · 실전 공법'],[2,'② 본수련 5단계 · 고전 『영보필법』 10법']]){
+    const items=filtered.filter(method=>method.part===part);
+    if(!items.length)continue;
+    const section=document.createElement('section');section.className='method-part';section.dataset.part=part;
+    const heading=document.createElement('h3');heading.textContent=name;section.append(heading);
+    for(const group of new Set(items.map(method=>method.group))){
+      const block=document.createElement('section');block.className='method-group';
+      const heading=document.createElement('h4');heading.textContent=group;block.append(heading);
+      items.filter(method=>method.group===group).forEach(method=>block.append(methodCard(method)));
+      section.append(block);
+    }
+    list.append(section);
+  }
+  if(!filtered.length)list.textContent='찾는 공법이 없어요';
+}
+function initMethods(){
+  loadMethodNotes();
+  document.querySelectorAll('.method-parts button').forEach(button=>button.onclick=()=>{
+    methodPart=button.dataset.part;
+    document.querySelectorAll('.method-parts button').forEach(other=>other.setAttribute('aria-pressed',other===button));
+    renderMethods();
   });
+  byId('methodSearch').oninput=renderMethods;
+  byId('methodBasic').onchange=renderMethods;
+  byId('methodWomen').onchange=renderMethods;
+  renderMethods();
 }
 function currentTab(){
   const hash=location.hash.slice(1);
@@ -1525,7 +1679,7 @@ function initTabs(){
   window.addEventListener('popstate',()=>{showTab();window.scrollTo(0,0);});
   byId('appHome').onclick=()=>{T=today();sel={...T};view={y:T.y,m:T.m};goTab('cal');render();};
   showTab();
-  renderMethods();
+  initMethods();
 }
 
 function renderDay(){
