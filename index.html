@@ -155,13 +155,71 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .moon .rim{fill:none;stroke:var(--muted);stroke-width:.6;opacity:.6}
 .lunar .mn{color:var(--ink);font-weight:500}
 @media (prefers-reduced-motion:no-preference){ .day{transition:none} }
+/* 탭과 수련 계획 */
+[hidden]{display:none!important}
+.app-head{position:sticky;top:0;z-index:20;background:var(--bg);padding:8px 0; margin-bottom:8px}
+.head-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.app-name{font-weight:700;font-size:17px;padding:8px 0;white-space:nowrap}
+.mode{display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap}
+.mode input{accent-color:var(--wood)}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:6px}
+.tabs button,.tab-back{border-radius:10px;background:var(--surface);padding:10px 4px;font-size:13px}
+.tabs button[aria-selected="true"]{background:var(--ink);color:var(--surface);font-weight:600}
+.tab-back{padding:8px 12px;margin-bottom:6px}
+.plan,.methods{background:var(--surface);border-radius:20px;padding:16px;margin-top:14px}
+.plan h2,.methods h2{font-size:17px;margin:0 0 6px}
+.plan-context,.methods p{font-size:13px;color:var(--muted);margin:0 0 12px}
+.plan-marker{position:absolute;top:5px;right:3px;color:var(--wood);font-size:11px;line-height:1}
+.plan-form{display:grid;gap:8px;margin-top:12px}
+.plan-form label{display:grid;gap:4px;font-size:13px}
+.plan-form input,.plan-form textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px}
+.plan-form button,.plan-delete{background:var(--soft);border-radius:8px;padding:8px;font-size:13px}
+.plan-form button[type="submit"]{background:var(--ink);color:var(--surface)}
+.plan-list{list-style:none;padding:0;margin:0}
+.plan-item{border-bottom:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:start}
+.plan-item input[type="checkbox"]{accent-color:var(--wood);margin-top:8px}
+.plan-text{text-align:left;overflow-wrap:anywhere;white-space:pre-wrap;padding:4px}
+.plan-text small{display:block;color:var(--muted)}
+.plan-item.done .plan-text{text-decoration:line-through;color:var(--muted)}
+.plan-item .plan-form{grid-column:1/-1}
+.storage-warning{color:var(--fire);font-size:13px}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <header class="app-head">
+    <div class="head-row">
+      <button id="appHome" class="app-name">음양오행 달력</button>
+      <label class="mode"><input id="tabsMode" type="checkbox" role="switch" checked>탭·수련 계획 <span id="modeText">켬</span></label>
+    </div>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="화면">
+      <button role="tab" id="tab-cal" aria-controls="panel-cal" data-tab="cal">달력 · 수련</button>
+      <button role="tab" id="tab-organs" aria-controls="panel-organs" data-tab="organs">장기 · 오행표</button>
+      <button role="tab" id="tab-methods" aria-controls="panel-methods" data-tab="methods">수련방법</button>
+    </nav>
+    <div id="modeWarning" class="storage-warning" role="status" hidden>이 브라우저에서는 모드 설정이 저장되지 않아요</div>
+  </header>
+  <div id="panel-cal" role="tabpanel" aria-labelledby="tab-cal">
   <section class="day" id="day" aria-live="polite"></section>
-
-
+  <section class="cal">
+    <div class="nav">
+      <button class="arr" id="prev" aria-label="이전 달">◀</button>
+      <div class="title"><div class="ym" id="ym"></div></div>
+      <button class="arr" id="next" aria-label="다음 달">▶</button>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div class="terms" id="terms"></div>
+  </section>
+    <section class="plan" id="plan">
+      <h2 id="planTitle"></h2>
+      <p class="plan-context" id="planContext"></p>
+      <p class="storage-warning" id="planWarning" role="status" hidden>이 브라우저에서는 저장되지 않아요</p>
+      <ul class="plan-list" id="planList"></ul>
+      <div id="planAdd"></div>
+    </section>
+  </div>
+  <div id="panel-organs" role="tabpanel" aria-labelledby="tab-organs" hidden>
+    <button class="tab-back">← 뒤로</button>
   <section class="body3d" id="b3" aria-label="오늘의 장기 3D">
     <div class="b3-head">
       <h2 id="b3title">오늘의 장기</h2>
@@ -181,21 +239,19 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
     </div>
     <div class="credit">한 손가락으로 돌리고 두 손가락으로 확대해요. 모형 출처: BodyParts3D, © 2008 Life Science Integrated Database Center, CC BY-SA 2.1 JP</div>
   </section>
-
-  <section class="cal">
-    <div class="nav">
-      <button class="arr" id="prev" aria-label="이전 달">◀</button>
-      <div class="title"><div class="ym" id="ym"></div></div>
-      <button class="arr" id="next" aria-label="다음 달">▶</button>
-    </div>
-    <div class="grid" id="grid"></div>
-    <div class="terms" id="terms"></div>
-  </section>
-
   <details class="key">
     <summary>천간 오행표</summary>
     <div class="tbl"><table id="keytbl"></table></div>
   </details>
+  </div>
+  <div id="panel-methods" role="tabpanel" aria-labelledby="tab-methods" hidden>
+    <button class="tab-back">← 뒤로</button>
+    <section class="methods">
+      <h2>수련방법</h2>
+      <p>수련방법은 앞으로 이곳에 하나씩 더해 갑니다.</p>
+      <div id="methodsList"></div>
+    </section>
+  </div>
 </div>
 
 <script>/**
@@ -1342,6 +1398,136 @@ function today(){const n=new Date();return{y:n.getFullYear(),m:n.getMonth()+1,d:
 const same=(a,b)=>a.y===b.y&&a.m===b.m&&a.d===b.d;
 const pad=n=>String(n).padStart(2,'0');
 
+// 탭과 날짜별 수련 계획
+const PLANS_KEY='yyhcal.plans.v1', MODE_KEY='yyhcal.tabsMode';
+let plans={}, tabsMode=true, plansStored=true;
+const byId=id=>document.getElementById(id);
+const dateKey=({y,m,d})=>`${y}-${pad(m)}-${pad(d)}`;
+function loadPlans(){
+  try{
+    const raw=localStorage.getItem(PLANS_KEY);
+    if(raw) plans=JSON.parse(raw);
+    if(!plans||typeof plans!=='object'||Array.isArray(plans)) throw new Error('plans');
+  }catch(err){plansStored=false;plans={};return;}
+  savePlans();
+}
+function savePlans(){
+  try{localStorage.setItem(PLANS_KEY,JSON.stringify(plans));plansStored=true;}
+  catch(err){plansStored=false;}
+}
+function planMarker(date){
+  const items=plans[dateKey(date)];
+  if(!tabsMode||!items||!items.length)return '';
+  const done=items.every(item=>item.done);
+  return `<span class="plan-marker" aria-label="${done?'수련 완료':'수련 계획'}">${done?'✓':'●'}</span>`;
+}
+function planForm(item,onSave,onCancel){
+  const form=document.createElement('form');
+  form.className='plan-form';
+  form.innerHTML='<label>제목<input name="title" required></label><label>시간<input name="time" placeholder="06:00 또는 아침"></label><label>메모<textarea name="memo" rows="2"></textarea></label>';
+  for(const field of ['title','time','memo']) form.elements[field].value=item?item[field]:'';
+  const submit=document.createElement('button');
+  submit.type='submit';submit.textContent=item?'저장':'더하기';form.append(submit);
+  if(onCancel){
+    const cancel=document.createElement('button');
+    cancel.type='button';cancel.textContent='취소';cancel.onclick=onCancel;form.append(cancel);
+  }
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const title=form.elements.title.value.trim();
+    if(!title){form.elements.title.focus();return;}
+    onSave({title,time:form.elements.time.value.trim(),memo:form.elements.memo.value.trim(),done:item?item.done:false});
+  };
+  return form;
+}
+function renderPlan(){
+  const {y,m,d}=sel, i=dayIdx(y,m,d), e=elOf(i%10), key=dateKey(sel);
+  byId('planTitle').textContent=`${m}월 ${d}일 수련 계획`;
+  byId('planContext').textContent=`${STEM[i%10]}${BR[i%12]}일 (${gzKo(i)}일) · ${e.k}(${e.h})`;
+  byId('planWarning').hidden=plansStored;
+  const items=plans[key]||[], list=byId('planList');
+  list.replaceChildren();
+  function update(){
+    if(items.length)plans[key]=items;else delete plans[key];
+    savePlans();renderPlan();renderCal();
+  }
+  items.forEach((item,index)=>{
+    const row=document.createElement('li');row.className='plan-item'+(item.done?' done':'');
+    const check=document.createElement('input');check.type='checkbox';check.checked=item.done;
+    check.setAttribute('aria-label',item.title+' 완료');
+    check.onchange=()=>{item.done=check.checked;update();};
+    const title=document.createElement('button');title.className='plan-text';
+    title.textContent=item.title;
+    const details=document.createElement('small');details.textContent=[item.time,item.memo].filter(Boolean).join(' · ');title.append(details);
+    title.onclick=()=>{
+      if(row.querySelector('form'))return;
+      const form=planForm(item,value=>{items[index]=value;update();},()=>{form.remove();title.focus();});
+      row.append(form);form.elements.title.focus();
+    };
+    const remove=document.createElement('button');remove.className='plan-delete';remove.textContent='지우기';
+    remove.onclick=()=>{if(confirm('이 수련 계획을 지울까요?')){items.splice(index,1);update();}};
+    row.append(check,title,remove);list.append(row);
+  });
+  byId('planAdd').replaceChildren(planForm(null,item=>{items.push(item);update();}));
+}
+const methods=[];
+function renderMethods(){
+  const list=byId('methodsList');list.replaceChildren();
+  methods.forEach(method=>{
+    const card=document.createElement('article'), title=document.createElement('h3'), body=document.createElement('p');
+    title.textContent=method.title;body.textContent=method.body;card.append(title,body);list.append(card);
+  });
+}
+function currentTab(){
+  const hash=location.hash.slice(1);
+  return ['organs','methods'].includes(hash)?hash:'cal';
+}
+function showTab(){
+  const tab=tabsMode?currentTab():'cal', calendar=byId('panel-cal'), organs=byId('panel-organs');
+  byId('tabs').hidden=!tabsMode;
+  byId('tabsMode').checked=tabsMode;
+  byId('modeText').textContent=tabsMode?'켬':'끔';
+  byId('plan').hidden=!tabsMode;
+  const b3=byId('b3'), key=document.querySelector('details.key');
+  if(tabsMode&&b3.parentNode!==organs){organs.append(b3,key);}
+  if(!tabsMode&&b3.parentNode!==calendar){
+    calendar.insertBefore(b3,calendar.querySelector('.cal'));calendar.append(key);
+  }
+  for(const name of ['cal','organs','methods']){
+    byId('panel-'+name).hidden=tab!==name;
+    byId('tab-'+name).setAttribute('aria-selected',tab===name);
+  }
+  if(!tabsMode||tab==='organs')requestAnimationFrame(()=>B3.resize?.());
+}
+function goTab(tab,replace=false){
+  const url=location.pathname+location.search+(tab==='cal'?'':'#'+tab);
+  if(tab!==currentTab()||location.hash&&tab==='cal'){
+    if(replace)history.replaceState(history.state,'',url);
+    else history.pushState({calendarBack:true},'',url);
+  }
+  showTab();
+  window.scrollTo(0,0);
+}
+function initTabs(){
+  try{tabsMode=localStorage.getItem(MODE_KEY)!=='off';}
+  catch(err){byId('modeWarning').hidden=false;}
+  byId('tabsMode').onchange=event=>{
+    tabsMode=event.target.checked;
+    try{localStorage.setItem(MODE_KEY,tabsMode?'on':'off');}
+    catch(err){byId('modeWarning').hidden=false;}
+    if(!tabsMode)goTab('cal',true);else showTab();
+    renderCal();
+  };
+  document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>goTab(button.dataset.tab));
+  document.querySelectorAll('.tab-back').forEach(button=>button.onclick=()=>{
+    if(history.state?.calendarBack)history.back();else goTab('cal',true);
+  });
+  window.addEventListener('popstate',()=>{showTab();window.scrollTo(0,0);});
+  byId('appHome').onclick=()=>{T=today();sel={...T};view={y:T.y,m:T.m};goTab('cal');render();};
+  showTab();
+  renderMethods();
+}
+
 function renderDay(){
   const {y,m,d}=sel, i=dayIdx(y,m,d), s=i%10, e=elOf(s);
   const w=WK[new Date(y,m-1,d).getDay()], L=lunar(y,m,d);
@@ -1451,6 +1637,7 @@ function renderCal(){
     const cls=['cell', dw===0?'su':'', dw===6?'sa':'', same({y,m,d},T)?'today':'', same({y,m,d},sel)?'sel':''].join(' ');
     h+=`<button class="${cls}" data-d="${d}" style="--el:var(${elOf(i%10).v})" aria-label="${m}월 ${d}일 ${gzKo(i)}">
       <span class="n">${d}</span>
+      ${planMarker({y,m,d})}
       <span class="g"><i>${STEM[i%10]}</i>${BR[i%12]}</span>
       ${t?`<span class="t">${t.name}</span>`:`<span class="l ${showM&&L.d===1?'first':''}">${L?(showM?`${L.leap?'윤':''}${L.m}.${L.d}`:L.d):''}</span>`}
     </button>`;
@@ -1557,7 +1744,8 @@ async function initB3(){
         const d=document.createElement('div');d.className='lbl';d.textContent=l.t;d.style.setProperty('--el',`var(${ec})`);lb.appendChild(d);return d;});
       wake();
     };
-    const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;R.setSize(w,h,false);C.aspect=w/h;C.updateProjectionMatrix();wake();};
+    const resize=()=>{const w=stage.clientWidth,h=stage.clientHeight;if(!w||!h)return;R.setSize(w,h,false);C.aspect=w/h;C.updateProjectionMatrix();wake();};
+    B3.resize=resize;
     window.addEventListener('resize',resize);
     B3.front=()=>{B3.tween=null;applyGroup(false);C.position.set(ctl.target.x,ctl.target.y+.4,ctl.target.z+15.5);ctl.update();wake();};
     let raf=null, idle=0;
@@ -1568,6 +1756,7 @@ async function initB3(){
     const v=new THREE.Vector3();
     function loop(){
       raf=null;
+      if(!stage.clientWidth||!stage.clientHeight)return;
       if(B3.tween){const tw=B3.tween;tw.t=Math.min(1,tw.t+.06);const e=1-Math.pow(1-tw.t,3);
         const nt=tw.from.clone().lerp(tw.to,e), d=nt.clone().sub(ctl.target);ctl.target.copy(nt);C.position.add(d);if(tw.t>=1)B3.tween=null;}
       const moved=ctl.update();
@@ -1591,7 +1780,7 @@ async function initB3(){
     msg.textContent='이 기기에서는 3D 모형을 열 수 없어요. iOS를 최신 버전으로 업데이트한 뒤 다시 열어 주세요.';
   }
 }
-function render(){renderDay();renderCal();B3.manual=false;setB3Group(dayGroup());}
+function render(){renderDay();renderCal();renderPlan();B3.manual=false;setB3Group(dayGroup());}
 function move(k){let m=view.m+k,y=view.y;if(m<1){m=12;y--}if(m>12){m=1;y++}view={y,m};renderCal();}
 document.getElementById('prev').onclick=()=>move(-1);
 document.getElementById('next').onclick=()=>move(1);
@@ -1603,7 +1792,7 @@ cal.addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouche
 // 다음 날 다시 열면 오늘로 갱신
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){const n=today();if(!same(n,T)){T=n;sel={...n};view={y:n.y,m:n.m};render();}}});
 
-renderKey(); render(); initB3();
+loadPlans(); initTabs(); renderKey(); render(); initB3();
 </script>
 </body>
 </html>
