@@ -196,6 +196,20 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .method-card textarea{background:var(--surface);resize:vertical}
 .method-card .method-date{margin:8px 0 0}
 .method-feedback{font-size:13px;color:var(--wood);margin-left:8px}
+/* 개인 자료팩 */
+.pack-controls,.pack-reader,.pack-toc{background:var(--surface);border-radius:16px;padding:16px;margin:10px 0;min-width:0;overflow-wrap:anywhere}
+.pack-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.pack-actions button,.pack-link{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:100%}
+.pack-toc input{width:100%;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.pack-link{display:block;width:100%;text-align:left;margin:6px 0;overflow-wrap:anywhere}
+.pack-snippet{font-size:13px;color:var(--muted);margin:4px 0 12px}
+.pack-reader h2{margin:0 0 12px}
+.pack-body{line-height:1.8;overflow-wrap:anywhere;min-width:0}
+.pack-body p{white-space:pre-wrap}
+.pack-table{overflow-x:auto;max-width:100%;margin:12px 0}
+.pack-table table{border-collapse:collapse;width:max-content;min-width:100%}
+.pack-table th,.pack-table td{border:1px solid var(--line);padding:6px 10px;white-space:nowrap}
+.pack-body blockquote{margin:10px 0;padding-left:12px;border-left:3px solid var(--line)}
 </style>
 </head>
 <body>
@@ -259,7 +273,35 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
   </div>
   <div id="panel-methods" role="tabpanel" aria-labelledby="tab-methods" hidden>
     <button class="tab-back">← 뒤로</button>
-    <section class="methods">
+    <section class="pack-controls" id="packControls">
+      <div class="pack-actions">
+        <button id="packImport" disabled>개인 자료팩 불러오기</button>
+        <input id="packFile" type="file" hidden>
+        <label><input id="packEnabled" type="checkbox" checked>개인 자료팩 보기</label>
+        <button id="packClear" hidden>자료팩 비우기</button>
+      </div>
+      <p id="packInfo" role="status">자료팩 확인 중…</p>
+      <p id="packError" class="storage-warning" role="alert" hidden></p>
+      <p id="packWarning" class="storage-warning" role="status" hidden>이 브라우저에서는 자료팩이 저장되지 않아요 — 새로고침하면 사라져요 (대체됨: 이번 화면에서만 읽기)</p>
+      <p id="packSettingsWarning" class="storage-warning" hidden>읽기 설정이 저장되지 않아요</p>
+    </section>
+    <section id="packToc" class="pack-toc" hidden>
+      <h2>개인 자료팩 목차</h2>
+      <div class="pack-actions"><button id="packResume" hidden>이어 읽기</button></div>
+      <label>자료팩 검색<input id="packSearch" type="search" placeholder="제목 또는 본문"></label>
+      <div id="packList"></div>
+    </section>
+    <section id="packReader" class="pack-reader" hidden>
+      <h2 id="packTitle"></h2>
+      <div class="pack-actions">
+        <button id="packPrev">이전 문서</button><button id="packNext">다음 문서</button>
+        <button id="packSmaller">글자 작게</button><button id="packLarger">글자 크게</button>
+      </div>
+      <div class="pack-actions"><button id="packAdd">달력 수련 계획에 추가</button></div>
+      <p id="packFeedback" role="status"></p>
+      <article id="packBody" class="pack-body"></article>
+    </section>
+    <section class="methods" id="methodSection">
       <h2>수련방법</h2>
       <p>영보통지능내공술과 영보필법의 수련 체계</p>
       <div class="method-filters">
@@ -1477,6 +1519,7 @@ function planForm(item,onSave,onCancel){
     if(!title){form.elements.title.focus();return;}
     const value={title,time:form.elements.time.value.trim(),memo:form.elements.memo.value.trim(),done:item?item.done:false};
     if(methodId)value.methodId=methodId;
+    if(item?.packDocId)value.packDocId=item.packDocId;
     onSave(value);
   };
   return form;
@@ -1632,9 +1675,281 @@ function initMethods(){
   byId('methodWomen').onchange=renderMethods;
   renderMethods();
 }
+// 개인 자료팩: 본문은 IndexedDB, 읽기 설정만 localStorage.
+const PACK_LIMIT=30*1024*1024, PACK_SECTIONS=['안내','상편','하편'];
+const PACK_VIEW_KEY='yyhcal.packView.v1', PACK_READ_KEY='yyhcal.packRead.v1';
+let packRecord=null, packEnabled=true, packReady=false, packBusy=false;
+let packReading={size:17,last:null,positions:{}}, activePackDoc=null, packScrollTimer;
+let packDb=null;
+function packError(message){
+  byId('packError').textContent=message;
+  byId('packError').hidden=!message;
+}
+function packStorageWarning(){
+  byId('packWarning').hidden=false;
+  console.warn('자료팩 저장 대체됨: 이번 화면에서만 읽기');
+}
+function openPackDb(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('yyhcal',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('packs');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+    request.onblocked=()=>reject(new Error('자료팩 저장소가 잠겨 있어요'));
+  });
+}
+function packTransaction(mode,operation){
+  return new Promise((resolve,reject)=>{
+    const tx=packDb.transaction('packs',mode);
+    const request=operation(tx.objectStore('packs'));
+    tx.oncomplete=()=>resolve(request.result);
+    tx.onabort=()=>reject(tx.error);
+    tx.onerror=()=>reject(tx.error);
+  });
+}
+function savePackSettings(){
+  try{
+    localStorage.setItem(PACK_VIEW_KEY,packEnabled?'on':'off');
+    localStorage.setItem(PACK_READ_KEY,JSON.stringify(packReading));
+  }catch(err){byId('packSettingsWarning').hidden=false;}
+}
+function rememberPackPosition(){
+  if(!activePackDoc)return;
+  clearTimeout(packScrollTimer);
+  packReading.positions[activePackDoc.id]=window.scrollY;
+  packReading.last=activePackDoc.id;
+  savePackSettings();
+}
+function validatePack(pack){
+  const string=value=>typeof value==='string'&&value.trim().length>0;
+  if(!pack||pack.format!=='yyhcal.studypack')throw new Error('자료팩 형식 이름이 틀려요');
+  if(pack.version!==1)throw new Error('지원하지 않는 자료팩 판 번호예요');
+  if(!string(pack.title)||!string(pack.createdAt)||!Number.isFinite(Date.parse(pack.createdAt)))
+    throw new Error('자료팩 제목 또는 만든 시각이 틀려요');
+  if(!Array.isArray(pack.documents)||!pack.documents.length)throw new Error('문서 목록이 비어 있거나 틀려요');
+  const ids=new Set();
+  for(const doc of pack.documents){
+    if(!doc||!string(doc.id)||!string(doc.title)||typeof doc.markdown!=='string'||
+       !PACK_SECTIONS.includes(doc.section)||!Number.isSafeInteger(doc.order)||doc.order<1)
+      throw new Error('문서 필수 항목이 틀려요');
+    if(ids.has(doc.id))throw new Error('문서 id가 겹쳐요');
+    try{encodeURIComponent(doc.id);}catch(err){throw new Error('문서 id가 틀려요');}
+    ids.add(doc.id);
+  }
+  return pack;
+}
+async function readPackFile(file){
+  if(file.size>PACK_LIMIT)throw new Error('자료팩은 30MB 이하여야 해요');
+  const magic=new Uint8Array(await file.slice(0,2).arrayBuffer());
+  let stream=file.stream();
+  if(magic[0]===31&&magic[1]===139){
+    if(typeof DecompressionStream!=='function')throw new Error('이 기기는 .gz 를 풀 수 없어요 — .json 파일을 쓰세요');
+    stream=stream.pipeThrough(new DecompressionStream('gzip'));
+  }
+  const reader=stream.getReader(), decoder=new TextDecoder('utf-8',{fatal:true});
+  let length=0, source='';
+  try{
+    while(true){
+      const {value,done}=await reader.read();
+      if(done)break;
+      length+=value.byteLength;
+      if(length>PACK_LIMIT)throw new Error('압축을 푼 자료팩은 30MB 이하여야 해요');
+      source+=decoder.decode(value,{stream:true});
+    }
+    source+=decoder.decode();
+  }catch(err){await reader.cancel().catch(()=>{});throw err;}
+  let pack;
+  try{pack=JSON.parse(source);}catch(err){throw new Error('JSON 형식이 틀려요');}
+  return validatePack(pack);
+}
+async function importPack(file){
+  if(!file||packBusy)return;
+  packBusy=true;renderPackControls();packError('');
+  try{
+    const pack=await readPackFile(file);
+    if(packRecord&&!confirm('기존 자료팩을 바꿔 넣을까요?'))return;
+    const record={pack,size:file.size,importedAt:new Date().toISOString()};
+    if(packDb){
+      try{await packTransaction('readwrite',store=>store.put(record,'current'));}
+      catch(err){packError('자료팩을 저장하지 못했어요. 기존 자료팩을 유지합니다.');return;}
+    }else packStorageWarning();
+    rememberPackPosition();
+    packRecord=record;packEnabled=true;savePackSettings();
+    byId('packSearch').value='';
+    activePackDoc=null;
+    if(tabsMode&&currentTab()==='methods')goTab('methods/pack',true);
+  }catch(err){packError('불러오기 실패 — '+String(err.message||err));}
+  finally{packBusy=false;renderPack();}
+}
+async function clearPack(){
+  if(!packRecord||packBusy||!confirm('개인 자료팩을 비울까요?'))return;
+  packBusy=true;renderPackControls();packError('');
+  try{
+    if(packDb)await packTransaction('readwrite',store=>store.delete('current'));
+    rememberPackPosition();activePackDoc=null;packRecord=null;
+    if(tabsMode&&currentTab()==='methods')goTab('methods',true);
+  }catch(err){packError('자료팩을 비우지 못했어요');}
+  finally{packBusy=false;renderPack();}
+}
+function packDocs(){
+  return packRecord?[...packRecord.pack.documents].sort((a,b)=>
+    PACK_SECTIONS.indexOf(a.section)-PACK_SECTIONS.indexOf(b.section)||a.order-b.order):[];
+}
+function packRoute(doc){return 'methods/pack/'+encodeURIComponent(doc.id);}
+function packButton(doc,label=doc.title){
+  const button=document.createElement('button');
+  button.className='pack-link';button.textContent=label;
+  button.onclick=()=>goTab(packRoute(doc));
+  return button;
+}
+function renderPackControls(){
+  byId('packImport').disabled=!packReady||packBusy;
+  byId('packClear').disabled=packBusy;
+  byId('packClear').hidden=!packRecord;
+  byId('packEnabled').checked=packEnabled;
+  byId('packInfo').textContent=packRecord?
+    packRecord.pack.title+' · 문서 '+packRecord.pack.documents.length+'개 · '+
+    packRecord.size.toLocaleString()+' 바이트 · 불러온 시각 '+new Date(packRecord.importedAt).toLocaleString():
+    packReady?'불러온 자료팩이 없어요':'자료팩 확인 중…';
+}
+function renderPackToc(docs){
+  const last=docs.find(doc=>doc.id===packReading.last);
+  byId('packResume').hidden=!last;
+  byId('packResume').onclick=()=>last&&goTab(packRoute(last));
+  const list=byId('packList'), query=byId('packSearch').value.trim().toLowerCase();
+  list.replaceChildren();
+  for(const section of PACK_SECTIONS){
+    const matches=docs.filter(doc=>doc.section===section&&
+      (!query||doc.title.toLowerCase().includes(query)||doc.markdown.toLowerCase().includes(query)));
+    if(!matches.length&&query)continue;
+    const group=document.createElement('section');
+    const heading=document.createElement('h3');heading.textContent=section;group.append(heading);
+    for(const doc of matches){
+      group.append(packButton(doc));
+      if(query){
+        const index=doc.markdown.toLowerCase().indexOf(query);
+        const snippet=document.createElement('p');snippet.className='pack-snippet';
+        snippet.textContent=index<0?doc.markdown.slice(0,100):
+          (index>30?'…':'')+doc.markdown.slice(Math.max(0,index-30),index+query.length+50)+'…';
+        group.append(snippet);
+      }
+    }
+    list.append(group);
+  }
+  if(!list.children.length)list.textContent='찾는 내용이 없어요';
+}
+// 모든 원본 글자는 먼저 이스케이프하고 정해진 마크다운 태그만 생성한다.
+function packMarkdown(markdown){
+  const escape=text=>text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  const inline=text=>text.split(/(<[^>]*>)/g).map((part,index)=>index%2?escape(part):
+    escape(part).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
+      .replace(/\*([^*]+)\*/g,'<em>$1</em>').replace(/_([^_]+)_/g,'<em>$1</em>')).join('');
+  const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(cell=>cell.trim());
+  const separator=line=>line&&line.includes('|')&&cells(line).every(cell=>/^:?-{3,}:?$/.test(cell));
+  const lines=markdown.replace(/\r\n?/g,'\n').split('\n'), html=[];
+  const block=line=>/^\s*(#{1,6} |>|[-+*] |\d+\. |([-*_])\2?\2+)/.test(line);
+  for(let i=0;i<lines.length;){
+    const line=lines[i], heading=line.match(/^(#{1,6})\s+(.+)$/);
+    if(!line.trim()){i++;continue;}
+    if(line.includes('|')&&separator(lines[i+1])){
+      const row=(value,tag)=>'<tr>'+cells(value).map(cell=>'<'+tag+'>'+inline(cell)+'</'+tag+'>').join('')+'</tr>';
+      let table='<div class="pack-table" tabindex="0" aria-label="가로로 움직이는 표"><table><thead>'+row(line,'th')+'</thead><tbody>';
+      i+=2;
+      while(i<lines.length&&lines[i].trim()&&lines[i].includes('|'))table+=row(lines[i++],'td');
+      html.push(table+'</tbody></table></div>');continue;
+    }
+    if(heading){const n=heading[1].length;html.push('<h'+n+'>'+inline(heading[2])+'</h'+n+'>');i++;continue;}
+    if(/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)){html.push('<hr>');i++;continue;}
+    if(/^\s*>/.test(line)){
+      const quote=[];while(i<lines.length&&/^\s*>/.test(lines[i]))quote.push(lines[i++].replace(/^\s*>\s?/,''));
+      html.push('<blockquote>'+inline(quote.join('\n'))+'</blockquote>');continue;
+    }
+    const list=line.match(/^\s*([-+*]|\d+\.)\s+(.+)/);
+    if(list){
+      const ordered=/\d/.test(list[1]), pattern=ordered?/^\s*\d+\.\s+(.+)/:/^\s*[-+*]\s+(.+)/, tag=ordered?'ol':'ul';
+      let value='<'+tag+'>';
+      while(i<lines.length&&pattern.test(lines[i]))value+='<li>'+inline(lines[i++].match(pattern)[1])+'</li>';
+      html.push(value+'</'+tag+'>');continue;
+    }
+    const paragraph=[line];i++;
+    while(i<lines.length&&lines[i].trim()&&!block(lines[i])&&!(lines[i].includes('|')&&separator(lines[i+1])))paragraph.push(lines[i++]);
+    html.push('<p>'+inline(paragraph.join('\n'))+'</p>');
+  }
+  return html.join('');
+}
+function renderPack(){
+  renderPackControls();
+  const docs=packDocs();
+  const visible=tabsMode&&currentTab()==='methods'&&packEnabled&&packRecord;
+  const doc=visible&&docs.find(doc=>location.hash==='#'+packRoute(doc));
+  byId('packToc').hidden=!visible||!!doc;
+  byId('packReader').hidden=!doc;
+  byId('methodSection').hidden=!!doc;
+  if(!doc){
+    activePackDoc=null;
+    if(visible)renderPackToc(docs);
+    return;
+  }
+  if(activePackDoc===doc)return;
+  activePackDoc=doc;
+  byId('packTitle').textContent=doc.title;
+  byId('packBody').innerHTML=packMarkdown(doc.markdown);
+  byId('packBody').style.fontSize=packReading.size+'px';
+  byId('packFeedback').textContent='';
+  const index=docs.indexOf(doc);
+  for(const [id,next] of [['packPrev',docs[index-1]],['packNext',docs[index+1]]]){
+    byId(id).disabled=!next;
+    byId(id).onclick=()=>next&&goTab(packRoute(next));
+  }
+  byId('packAdd').onclick=()=>{
+    (plans[dateKey(sel)]??=[]).push({title:doc.title,time:'',memo:'',done:false,packDocId:doc.id});
+    savePlans();renderPlan();renderCal();
+    byId('packFeedback').textContent=methodDateText()+' 계획에 넣었어요'+(plansStored?'':' · 저장되지 않아요');
+  };
+  packReading.last=doc.id;savePackSettings();
+  const position=Number(packReading.positions[doc.id])||0;
+  requestAnimationFrame(()=>{if(activePackDoc===doc)window.scrollTo(0,position);});
+}
+async function initPack(){
+  try{
+    packEnabled=localStorage.getItem(PACK_VIEW_KEY)!=='off';
+    const saved=JSON.parse(localStorage.getItem(PACK_READ_KEY)||'null');
+    if(saved&&typeof saved.positions==='object'&&saved.positions){
+      packReading={size:Math.min(28,Math.max(13,Number(saved.size)||17)),last:saved.last,positions:Object.assign(Object.create(null),saved.positions)};
+    }
+  }catch(err){byId('packSettingsWarning').hidden=false;}
+  packReading.positions=Object.assign(Object.create(null),packReading.positions);
+  history.scrollRestoration='manual';
+  byId('packImport').onclick=()=>byId('packFile').click();
+  byId('packFile').onchange=event=>{const file=event.target.files[0];event.target.value='';importPack(file);};
+  byId('packClear').onclick=clearPack;
+  byId('packEnabled').onchange=event=>{
+    rememberPackPosition();packEnabled=event.target.checked;savePackSettings();
+    goTab(packEnabled&&packRecord?'methods/pack':'methods',true);
+  };
+  byId('packSearch').oninput=()=>renderPackToc(packDocs());
+  for(const [id,delta] of [['packSmaller',-1],['packLarger',1]]){
+    byId(id).onclick=()=>{
+      packReading.size=Math.min(28,Math.max(13,packReading.size+delta));
+      byId('packBody').style.fontSize=packReading.size+'px';savePackSettings();
+    };
+  }
+  window.addEventListener('scroll',()=>{
+    if(activePackDoc){clearTimeout(packScrollTimer);packScrollTimer=setTimeout(rememberPackPosition,150);}
+  },{passive:true});
+  window.addEventListener('pagehide',rememberPackPosition);
+  try{
+    packDb=await openPackDb();
+    packRecord=await packTransaction('readonly',store=>store.get('current'))||null;
+  }catch(err){packDb=null;packStorageWarning();}
+  packReady=true;
+  if(tabsMode&&packRecord&&packEnabled&&location.hash==='#methods')goTab('methods/pack',true);
+  else renderPack();
+}
+
 function currentTab(){
   const hash=location.hash.slice(1);
-  return ['organs','methods'].includes(hash)?hash:'cal';
+  return hash==='organs'?'organs':hash==='methods'||hash.startsWith('methods/')?'methods':'cal';
 }
 function showTab(){
   const tab=tabsMode?currentTab():'cal', calendar=byId('panel-cal'), organs=byId('panel-organs');
@@ -1651,16 +1966,18 @@ function showTab(){
     byId('panel-'+name).hidden=tab!==name;
     byId('tab-'+name).setAttribute('aria-selected',tab===name);
   }
+  renderPack();
   if(!tabsMode||tab==='organs')requestAnimationFrame(()=>B3.resize?.());
 }
 function goTab(tab,replace=false){
   const url=location.pathname+location.search+(tab==='cal'?'':'#'+tab);
-  if(tab!==currentTab()||location.hash&&tab==='cal'){
+  rememberPackPosition();
+  if(location.hash!==(tab==='cal'?'':'#'+tab)){
     if(replace)history.replaceState(history.state,'',url);
     else history.pushState({calendarBack:true},'',url);
   }
   showTab();
-  window.scrollTo(0,0);
+  if(!activePackDoc)window.scrollTo(0,0);
 }
 function initTabs(){
   try{tabsMode=localStorage.getItem(MODE_KEY)!=='off';}
@@ -1672,11 +1989,14 @@ function initTabs(){
     if(!tabsMode)goTab('cal',true);else showTab();
     renderCal();
   };
-  document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>goTab(button.dataset.tab));
+  document.querySelectorAll('[data-tab]').forEach(button=>button.onclick=()=>goTab(button.dataset.tab==='methods'&&packRecord&&packEnabled?'methods/pack':button.dataset.tab));
   document.querySelectorAll('.tab-back').forEach(button=>button.onclick=()=>{
-    if(history.state?.calendarBack)history.back();else goTab('cal',true);
+    rememberPackPosition();
+    if(history.state?.calendarBack)history.back();
+    else if(location.hash.startsWith('#methods/pack/'))goTab('methods/pack',true);
+    else goTab('cal',true);
   });
-  window.addEventListener('popstate',()=>{showTab();window.scrollTo(0,0);});
+  window.addEventListener('popstate',()=>{rememberPackPosition();showTab();if(!activePackDoc)window.scrollTo(0,0);});
   byId('appHome').onclick=()=>{T=today();sel={...T};view={y:T.y,m:T.m};goTab('cal');render();};
   showTab();
   initMethods();
@@ -1946,7 +2266,7 @@ cal.addEventListener('touchend',e=>{if(sx===null)return;const dx=e.changedTouche
 // 다음 날 다시 열면 오늘로 갱신
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){const n=today();if(!same(n,T)){T=n;sel={...n};view={y:n.y,m:n.m};render();}}});
 
-loadPlans(); initTabs(); renderKey(); render(); initB3();
+loadPlans(); initTabs(); initPack(); renderKey(); render(); initB3();
 </script>
 </body>
 </html>

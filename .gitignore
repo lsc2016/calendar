@@ -7,3 +7,7 @@ secrets*
 *.key
 credentials*
 token*
+
+# 개인 자료팩 결과물
+*.studypack.json
+*.studypack.json.gz

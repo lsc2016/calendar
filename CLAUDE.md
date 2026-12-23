@@ -10,13 +10,16 @@
 ## 폴더 지도
 - `index.html` — 전부(약 2.6MB). 화면·스타일·코드 + 남의 라이브러리 + 3D 모형 데이터가 한 파일에 들어 있다.
 - `tests/test_page.py` — 화면·계산 보존·브라우저 동작 시험.
+- `tools/make_study_pack.py` — 개인 마크다운 폴더를 JSON 또는 gzip 자료팩으로 만드는 도구.
+- `docs/자료팩형식.md` — 자료팩 형식·구역 분류·기기에서 불러오는 법.
+- `tests/test_make_study_pack.py`, `tests/fixtures/study_pack/` — 자료팩 도구 시험과 가짜 문서.
 - `진행.md` — 진행 기록(위 세 줄 규칙대로).
-- `.gitignore` — 비밀 파일 무늬.
+- `.gitignore` — 비밀 파일과 개인 자료팩 결과물 무늬.
 
 ## 시작점
 - 실행: 브라우저로 `index.html` 을 열면 끝. 빌드 없음.
 - 시험: `python3 -m unittest discover tests` (브라우저 동작 시험에는 Python Playwright와 Chromium 필요).
-- 읽기 시작: `index.html` 1312줄부터(우리 코드). 맨 끝 `loadPlans(); initTabs(); renderKey(); render(); initB3();` 가 출발점.
+- 읽기 시작: `index.html` 1381줄부터(우리 코드). 맨 끝 `loadPlans(); initTabs(); initPack(); renderKey(); render(); initB3();` 가 출발점.
 
 ## 고치는 규칙
 - 있는 것을 지우고 새로 만들지 말고, 더하고 보완하기.
@@ -29,21 +32,23 @@
 
 | 이런 일이면 | 이 부분만 읽어라 |
 |---|---|
-| 모양·색 바꾸기 | 15–186줄 (`<style>`) |
-| 화면 뼈대(구역 순서) | 188–255줄 |
-| 일진·연월 간지 계산 | 1312–1342줄 (`dayIdx`, `yearIdx`, `monthGZ`) |
-| 음력·절기·달 모양 | 1343–1394줄 (`lunar`, `termOn`, `moonPhase`) |
-| 탭 · 수련 계획 · 모드 | 1402–1529줄 |
-| 오늘 카드 | 1531–1577줄 (`renderDay`) |
-| 나침반 | 1579–1623줄 |
-| 달력 칸 | 1625–1658줄 (`renderCal`) |
-| 3D 장기 모형 | 1660–1782줄 (`initB3`) |
+| 모양·색 바꾸기 | 15–213줄 (`<style>`) |
+| 화면 뼈대(구역 순서) | 215–324줄 |
+| 일진·연월 간지 계산 | 1381–1410줄 (`dayIdx`, `yearIdx`, `monthGZ`) |
+| 음력·절기·달 모양 | 1411–1465줄 (`lunar`, `termOn`, `moonPhase`) |
+| 수련 계획 · 공법 목록 | 1467–1677줄 (`renderPlan`, `renderMethods`) |
+| 개인 자료팩 · 읽기 화면 | 1678–1949줄 (`initPack`, `renderPack`, `packMarkdown`) |
+| 탭 · 모드 · 주소 | 1950–2004줄 (`initTabs`, `showTab`, `goTab`) |
+| 오늘 카드 | 2005–2052줄 (`renderDay`) |
+| 나침반 | 2053–2098줄 |
+| 달력 칸 | 2099–2133줄 (`renderCal`) |
+| 3D 장기 모형 | 2134–2256줄 (`initB3`) |
 
 열지 말 것:
-- ⛔ 262줄 — three.js 라이브러리(남의 코드, 한 줄 60만 글자).
-- ⛔ 264–1309줄 — OrbitControls(남의 코드, 3D 돌리기).
-- ⛔ 1310줄 — 3D 인체 모형 데이터(압축해서 글자로 바꾼 것, 한 줄 200만 글자).
-- ⛔ 1311줄 — 모형 목록 `MODEL_META`(한 줄로 김, 필요하면 `cut` 으로 앞부분만).
+- ⛔ 325줄 — three.js 라이브러리(남의 코드, 한 줄 60만 글자).
+- ⛔ 327–1377줄 — OrbitControls(남의 코드, 3D 돌리기).
+- ⛔ 1378줄 — 3D 인체 모형 데이터(압축해서 글자로 바꾼 것, 한 줄 200만 글자).
+- ⛔ 1379줄 — 모형 목록 `MODEL_META`(한 줄로 김, 필요하면 `cut` 으로 앞부분만).
 
 ## 용어
 | 우리말 | 코드 안 이름 |
@@ -57,6 +62,8 @@
 | 탭 | `initTabs`, `showTab`, `goTab` |
 | 수련 계획 | `renderPlan`, `loadPlans`, `savePlans`, `yyhcal.plans.v1` |
 | 탭·수련 계획 모드 | `tabsMode`, `yyhcal.tabsMode` |
+| 자료팩 | `packRecord`, IndexedDB `yyhcal/packs/current` |
+| 자료팩 보기·읽기 설정 | `yyhcal.packView.v1`, `yyhcal.packRead.v1` |
 
 ## 다른 프로젝트와의 연결
 - `dashboard/apps.json` 의 `calendar` 항목이 이 페이지 주소(`https://lsc2016.github.io/calendar/`)를 가리킨다. `dashboard/test_addr.js` 가 그 주소를 시험한다. 주소를 바꾸면 그쪽도 같이.
@@ -67,4 +74,4 @@
 - 그 밖에 없음.
 
 ## 모르는 것
-- 3D 모형 데이터(1310줄)를 처음에 어떻게 만들었는지(만든 스크립트가 저장소에 없음) — 확인 필요.
+- 3D 모형 데이터(1378줄)를 처음에 어떻게 만들었는지(만든 스크립트가 저장소에 없음) — 확인 필요.

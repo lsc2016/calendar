@@ -1,5 +1,9 @@
 """Calendar page structure, unchanged calculations, and browser flows."""
 import os
+import gzip
+import json
+import sys
+import tempfile
 import re
 import subprocess
 import unittest
@@ -66,6 +70,15 @@ class StaticTests(unittest.TestCase):
         for label in ["음양오행 달력", "← 뒤로", "탭·수련 계획", "오늘로",
                       "yyhcal.plans.v1", "yyhcal.tabsMode"]:
             self.assertIn(label, SOURCE)
+
+    def test_repository_has_no_private_packs(self):
+        files = subprocess.check_output(["git", "ls-files", "-z"], cwd=PAGE.parent).decode().split("\0")
+        for name in files:
+            if not name.startswith("tests/fixtures/"):
+                self.assertFalse(name.endswith(".json.gz") or "studypack" in name.lower(), name)
+            if name.endswith(".md"):
+                self.assertTrue(name in ("CLAUDE.md", "진행.md") or
+                                name.startswith(("docs/", "tests/fixtures/study_pack/")), name)
 
     def test_preserved_calculations_and_assets(self):
         old = subprocess.check_output(
@@ -316,6 +329,180 @@ class BrowserTests(unittest.TestCase):
         expect(page.locator("#methodWarning")).to_be_visible()
         card.get_by_role("button", name="달력 계획에 추가").click()
         expect(card.locator(".method-feedback")).to_contain_text("저장되지 않아요")
+
+    def make_pack(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "fake.json"
+            subprocess.run([sys.executable, str(PAGE.parent / "tools/make_study_pack.py"),
+                            str(PAGE.parent / "tests/fixtures/study_pack"),
+                            "-o", str(output), "--title", "가짜 자료팩"], check=True, capture_output=True)
+            return output.read_bytes()
+
+    def test_study_pack(self):
+        context = self.browser.new_context(viewport={"width": 390, "height": 844})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        url = PAGE.as_uri()
+        page.goto(url)
+        page.locator("#tab-methods").click()
+        expect(page.locator("#packImport")).to_be_enabled()
+        data = self.make_pack()
+        picker = page.locator("#packFile")
+        def upload(name, buffer):
+            picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": buffer})
+        upload("fake.json", data)
+        info = page.locator("#packInfo")
+        expect(info).to_contain_text("가짜 자료팩 · 문서 5개")
+        expect(info).to_contain_text("바이트 · 불러온 시각")
+        expect(page).to_have_url(url+"#methods/pack")
+        page.reload()
+        expect(info).to_contain_text("가짜 자료팩 · 문서 5개")
+        expect(page.locator("#packList h3")).to_have_text(["안내", "상편", "하편"])
+        upload("invalid.json", b'{"format":"wrong"}')
+        expect(page.locator("#packError")).to_contain_text("형식 이름")
+        expect(info).to_contain_text("가짜 자료팩")
+        replacement = json.loads(data)
+        replacement["title"] = "가짜 압축 자료팩"
+        compressed = gzip.compress(json.dumps(replacement, ensure_ascii=False).encode())
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        upload("renamed", compressed)
+        expect(page.locator("#packImport")).to_be_enabled()
+        expect(info).to_contain_text("가짜 자료팩 · 문서 5개")
+        page.once("dialog", lambda dialog: dialog.accept())
+        upload("renamed", compressed)
+        expect(info).to_contain_text("가짜 압축 자료팩 · 문서 5개")
+        expect(info).to_contain_text(f"{len(compressed):,} 바이트")
+        expect(page.locator("#packImport")).to_be_enabled()
+        page.reload()
+        expect(info).to_contain_text("가짜 압축 자료팩")
+        search = page.locator("#packSearch")
+        search.fill("구름 관찰")
+        expect(page.locator("#packList .pack-link")).to_have_count(1)
+        search.fill("별빛검색어")
+        expect(page.locator(".pack-snippet")).to_contain_text("별빛검색어")
+        search.fill("없는 문장")
+        expect(page.locator("#packList")).to_have_text("찾는 내용이 없어요")
+        search.fill("")
+        page.locator("#packList").get_by_role("button", name="구름 관찰").click()
+        expect(page).to_have_url(re.compile(r"#methods/pack/part1%2F"))
+        reader = page.locator("#packReader")
+        expect(reader).to_be_visible()
+        expect(page.locator("#appHome")).to_be_visible()
+        expect(reader.locator("table")).to_have_count(1)
+        expect(reader.locator("script, img")).to_have_count(0)
+        expect(reader.locator("#packBody")).to_contain_text("<script>")
+        expect(reader.locator("#packBody")).to_contain_text("<img src=x onerror=")
+        self.assertFalse(page.evaluate("Boolean(window.packAttack)"))
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertTrue(reader.locator(".pack-table").evaluate("el => el.scrollWidth > el.clientWidth"))
+        size = reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
+        page.locator("#packLarger").click()
+        self.assertEqual(reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)"), size+1)
+        page.evaluate("window.scrollTo(0, 800)")
+        page.wait_for_function("JSON.parse(localStorage.getItem('yyhcal.packRead.v1')).positions['part1/02-표'] >= 790")
+        address = page.url
+        page.reload()
+        expect(page).to_have_url(address)
+        expect(reader).to_be_visible()
+        page.wait_for_function("scrollY >= 790")
+        self.assertEqual(reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)"), size+1)
+        page.locator("#panel-methods .tab-back").click()
+        expect(page).to_have_url(url+"#methods/pack")
+        page.locator("#packResume").click()
+        expect(page).to_have_url(address)
+        page.go_back()
+        expect(page).to_have_url(url+"#methods/pack")
+        page.locator("#packResume").click()
+        page.locator("#packNext").click()
+        expect(page.locator("#packTitle")).to_have_text("별 관찰")
+        page.locator("#packPrev").click()
+        expect(page.locator("#packTitle")).to_have_text("구름 관찰")
+        page.locator("#packAdd").click()
+        expect(page.locator("#packFeedback")).to_contain_text("계획에 넣었어요")
+        page.locator("#appHome").click()
+        expect(page).to_have_url(url)
+        expect(page.locator("#planList")).to_contain_text("구름 관찰")
+        stored = page.evaluate("JSON.parse(localStorage.getItem('yyhcal.plans.v1'))")
+        self.assertEqual(next(iter(stored.values()))[0]["packDocId"], "part1/02-표")
+        page.reload()
+        expect(page.locator("#planList")).to_contain_text("구름 관찰")
+        page.locator("#tab-methods").click()
+        expect(page).to_have_url(url+"#methods/pack")
+        page.locator("#appHome").click()
+        expect(page).to_have_url(url)
+        page.locator("#tab-methods").click()
+        page.locator("#panel-methods .tab-back").click()
+        expect(page).to_have_url(url)
+        page.locator("#tab-methods").click()
+        page.go_back()
+        expect(page).to_have_url(url)
+        page.locator("#tab-methods").click()
+        page.locator("#packEnabled").uncheck()
+        expect(page.locator("#packToc")).to_be_hidden()
+        expect(page.locator(".method-card")).to_have_count(35)
+        page.reload()
+        expect(page.locator("#packEnabled")).not_to_be_checked()
+        page.locator(".method-card").first.get_by_label("개인 메모").fill("가짜 메모")
+        page.locator("#packEnabled").check()
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        page.locator("#packClear").click()
+        expect(info).to_contain_text("가짜 압축 자료팩")
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#packClear").click()
+        expect(info).to_contain_text("불러온 자료팩이 없어요")
+        page.reload()
+        expect(info).to_contain_text("불러온 자료팩이 없어요")
+        expect(page.locator(".method-card")).to_have_count(35)
+        expect(page.locator(".method-card").first.get_by_label("개인 메모")).to_have_value("가짜 메모")
+        page.locator("#appHome").click()
+        expect(page.locator("#planList")).to_contain_text("구름 관찰")
+        page.locator("#tabsMode").uncheck()
+        page.goto(url+"#methods/pack/part1%2F02-%ED%91%9C")
+        expect(page.locator("#panel-cal")).to_be_visible()
+        expect(page.locator("#panel-methods")).to_be_hidden()
+        self.assertEqual(errors, [])
+
+    def test_pack_unsupported_gzip_and_invalid_version(self):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script("window.DecompressionStream = undefined")
+        page.goto(PAGE.as_uri()+"#methods")
+        data = self.make_pack()
+        picker = page.locator("#packFile")
+        expect(page.locator("#packImport")).to_be_enabled()
+        picker.set_input_files({"name": "fake.json", "mimeType": "application/json", "buffer": data})
+        expect(page.locator("#packInfo")).to_contain_text("가짜 자료팩")
+        picker.set_input_files({"name": "renamed.json", "mimeType": "application/json", "buffer": gzip.compress(data)})
+        expect(page.locator("#packError")).to_contain_text("이 기기는 .gz 를 풀 수 없어요")
+        invalid = json.loads(data)
+        invalid["version"] = 2
+        picker.set_input_files({"name": "bad.json", "mimeType": "application/json", "buffer": json.dumps(invalid).encode()})
+        expect(page.locator("#packError")).to_contain_text("판 번호")
+        page.reload()
+        expect(page.locator("#packInfo")).to_contain_text("가짜 자료팩")
+        expect(page.locator("#packList .pack-link")).to_have_count(5)
+
+    def test_pack_storage_unavailable(self):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.add_init_script("""Object.defineProperty(window, 'indexedDB', {
+            get() { throw new Error('storage disabled'); }
+        });""")
+        page.goto(PAGE.as_uri()+"#methods/pack")
+        expect(page.locator("#packWarning")).to_contain_text("저장되지 않아요")
+        expect(page.locator("#packImport")).to_be_enabled()
+        page.locator("#packFile").set_input_files({
+            "name": "test.json", "mimeType": "application/json", "buffer": self.make_pack(),
+        })
+        expect(page.locator("#packList .pack-link")).to_have_count(5)
+        expect(page.locator("#packWarning")).to_contain_text("대체됨")
+        page.reload()
+        expect(page.locator("#packInfo")).to_have_text("불러온 자료팩이 없어요")
 
     def test_mobile(self):
         self.flow(390, 844)
