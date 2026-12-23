@@ -12,6 +12,14 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@500;700;900&display=swap" rel="stylesheet">
+<script>
+// Apply the saved layout before the first paint.
+let wideViewStored=true;
+document.documentElement.dataset.wide='on';
+try{
+  if(localStorage.getItem('yyhcal.wideView')==='off')document.documentElement.dataset.wide='off';
+}catch(err){wideViewStored=false;}
+</script>
 <style>
 :root{
   --bg:#EEF0EC; --surface:#FFFFFF; --ink:#1B1F22; --muted:#6B7177; --line:#D8DCD5; --soft:#F6F7F4;
@@ -210,6 +218,40 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .pack-table table{border-collapse:collapse;width:max-content;min-width:100%}
 .pack-table th,.pack-table td{border:1px solid var(--line);padding:6px 10px;white-space:nowrap}
 .pack-body blockquote{margin:10px 0;padding-left:12px;border-left:3px solid var(--line)}
+/* 큰 화면에서만 적용하는 넓은 배치 */
+.wide-mode,#wideWarning{display:none}
+@media (min-width:768px){
+  .wide-mode{display:flex}
+  #wideWarning:not([hidden]){display:block}
+  .head-row .app-name{margin-right:auto}
+  html[data-wide="on"] .wrap{max-width:1160px;padding-left:20px;padding-right:20px}
+  html[data-wide="on"] #panel-cal{
+    display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);
+    grid-template-areas:"day plan" "cal plan";
+    grid-template-rows:max-content 1fr;gap:14px 18px;align-items:start
+  }
+  html[data-wide="on"] #panel-cal.combined{
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    grid-template-areas:"day b3" "cal b3" "cal key";
+    grid-template-rows:max-content auto 1fr
+  }
+  html[data-wide="on"] #panel-cal > .day{grid-area:day}
+  html[data-wide="on"] #panel-cal > .cal{grid-area:cal}
+  html[data-wide="on"] #panel-cal > .plan{grid-area:plan}
+  html[data-wide="on"] #panel-cal > .body3d{grid-area:b3}
+  html[data-wide="on"] #panel-cal > .key{grid-area:key}
+  html[data-wide="on"] #panel-cal > *{min-width:0;margin-top:0}
+  html[data-wide="on"] .grid{grid-template-columns:repeat(7,minmax(0,1fr))}
+  html[data-wide="on"] .key table{min-width:0;table-layout:fixed;overflow-wrap:anywhere}
+  html[data-wide="on"] .key td.k{white-space:normal}
+  html[data-wide="on"] .pack-table table{width:100%;min-width:0;table-layout:fixed}
+  html[data-wide="on"] .pack-table th,html[data-wide="on"] .pack-table td{white-space:normal;overflow-wrap:anywhere}
+  html[data-wide="on"] .pack-table th:first-child,html[data-wide="on"] .pack-table td:first-child{width:4em}
+  html[data-wide="on"] .pack-body > p{max-width:45em}
+  html[data-wide="on"] .method-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+  html[data-wide="on"] .method-group h4{grid-column:1/-1}
+  html[data-wide="on"] .method-card{min-width:0;margin:0}
+}
 </style>
 </head>
 <body>
@@ -218,6 +260,7 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
     <div class="head-row">
       <button id="appHome" class="app-name">음양오행 달력</button>
       <label class="mode"><input id="tabsMode" type="checkbox" role="switch" checked>탭·수련 계획 <span id="modeText">켬</span></label>
+      <label class="mode wide-mode"><input id="wideView" type="checkbox" role="switch" checked>큰 화면 넓게 보기</label>
     </div>
     <nav class="tabs" id="tabs" role="tablist" aria-label="화면">
       <button role="tab" id="tab-cal" aria-controls="panel-cal" data-tab="cal">달력 · 수련</button>
@@ -225,6 +268,7 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
       <button role="tab" id="tab-methods" aria-controls="panel-methods" data-tab="methods">수련방법</button>
     </nav>
     <div id="modeWarning" class="storage-warning" role="status" hidden>이 브라우저에서는 모드 설정이 저장되지 않아요</div>
+    <div id="wideWarning" class="storage-warning" role="status" hidden>큰 화면 넓게 보기 설정이 저장되지 않아요</div>
   </header>
   <div id="panel-cal" role="tabpanel" aria-labelledby="tab-cal">
   <section class="day" id="day" aria-live="polite"></section>
@@ -1953,6 +1997,7 @@ function currentTab(){
 }
 function showTab(){
   const tab=tabsMode?currentTab():'cal', calendar=byId('panel-cal'), organs=byId('panel-organs');
+  calendar.classList.toggle('combined',!tabsMode);
   byId('tabs').hidden=!tabsMode;
   byId('tabsMode').checked=tabsMode;
   byId('modeText').textContent=tabsMode?'켬':'끔';
@@ -1979,7 +2024,20 @@ function goTab(tab,replace=false){
   showTab();
   if(!activePackDoc)window.scrollTo(0,0);
 }
+function initWideView(){
+  const toggle=byId('wideView'), warning=byId('wideWarning');
+  toggle.checked=document.documentElement.dataset.wide==='on';
+  warning.hidden=wideViewStored;
+  toggle.onchange=()=>{
+    const value=toggle.checked?'on':'off';
+    document.documentElement.dataset.wide=value;
+    try{localStorage.setItem('yyhcal.wideView',value);warning.hidden=true;}
+    catch(err){warning.hidden=false;}
+    requestAnimationFrame(()=>B3.resize?.());
+  };
+}
 function initTabs(){
+  initWideView();
   try{tabsMode=localStorage.getItem(MODE_KEY)!=='off';}
   catch(err){byId('modeWarning').hidden=false;}
   byId('tabsMode').onchange=event=>{

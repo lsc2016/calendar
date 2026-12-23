@@ -123,16 +123,21 @@ class BrowserTests(unittest.TestCase):
         cal = page.locator("#panel-cal")
         organs = page.locator("#panel-organs")
         methods = page.locator("#panel-methods")
-        expect(home).to_be_visible()
+        self.assert_home_visible(page)
         expect(cal).to_be_visible()
         expect(cal.locator(".gz")).to_be_visible()
         expect(cal.locator(".moon")).to_be_visible()
         expect(cal.locator("#terms")).not_to_be_empty()
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_calendar_layout(page, wide=width >= 768)
+        if width >= 768:
+            expect(page.locator("#wideView")).to_be_checked()
+        else:
+            expect(page.locator("#wideView")).to_be_hidden()
         page.locator("#tab-organs").click()
         expect(page).to_have_url(url+"#organs")
         expect(organs).to_be_visible()
-        expect(home).to_be_visible()
+        self.assert_home_visible(page)
         page.wait_for_function("""() => {
             const msg=document.getElementById('b3msg');
             return msg ? msg.textContent.includes('열 수 없어요') :
@@ -142,10 +147,11 @@ class BrowserTests(unittest.TestCase):
         expect(organs.locator("summary")).to_have_text("천간 오행표")
         organs.locator("summary").click()
         expect(organs.locator("#keytbl")).to_be_visible()
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         page.locator("#tab-methods").click()
         expect(page).to_have_url(url+"#methods")
         expect(methods).to_be_visible()
-        expect(home).to_be_visible()
+        self.assert_home_visible(page)
         expect(methods.locator("#methodsList")).not_to_be_empty()
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         page.go_back()
@@ -153,6 +159,9 @@ class BrowserTests(unittest.TestCase):
         organs.get_by_text("← 뒤로").click()
         expect(cal).to_be_visible()
         cell = page.locator(".cell[data-d='1']")
+        page.locator(".cell[data-d]:not(.today)").first.click()
+        page.get_by_role("button", name="오늘로").click()
+        expect(page.locator(".cell.today")).to_have_class(re.compile(r"\bsel\b"))
         cell.click()
         expect(page.locator("#planTitle")).to_contain_text("1일 수련 계획")
         add = page.locator("#planAdd")
@@ -224,6 +233,97 @@ class BrowserTests(unittest.TestCase):
         expect(direct.locator("#panel-cal")).to_be_visible()
         expect(direct).to_have_url(url)
         direct.close()
+
+    def assert_home_visible(self, page):
+        home = page.locator("#appHome")
+        expect(home).to_be_visible()
+        box = home.bounding_box()
+        self.assertGreaterEqual(box["y"], 0)
+        self.assertLess(box["y"], 50)
+        self.assertLess(box["x"] + box["width"], page.viewport_size["width"])
+        self.assertEqual(box["x"], page.locator(".app-head").bounding_box()["x"])
+
+    def assert_calendar_layout(self, page, wide):
+        wrap = page.locator(".wrap").bounding_box()
+        day = page.locator("#day").bounding_box()
+        cal = page.locator(".cal").bounding_box()
+        plan = page.locator("#plan").bounding_box()
+        self.assertGreaterEqual(cal["y"], day["y"] + day["height"])
+        if wide:
+            self.assertGreater(wrap["width"], 520)
+            self.assertGreaterEqual(plan["x"], cal["x"] + cal["width"] - 0.1)
+            self.assertLess(max(plan["y"], cal["y"]),
+                            min(plan["y"] + plan["height"], cal["y"] + cal["height"]))
+        else:
+            self.assertLessEqual(wrap["width"], 520)
+            self.assertGreaterEqual(plan["y"], cal["y"] + cal["height"])
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertTrue(page.locator("#grid").evaluate(
+            "el => getComputedStyle(el).gridTemplateColumns.split(' ').length === 7 && el.scrollWidth <= el.clientWidth"))
+        self.assertTrue(page.locator("#plan").evaluate("""el =>
+            Array.from(el.querySelectorAll('input, select, textarea')).every(field => {
+                const a = field.getBoundingClientRect(), b = el.getBoundingClientRect();
+                return a.left >= b.left && a.right <= b.right;
+            })"""))
+
+    def assert_canvas(self, page):
+        page.wait_for_function("""() => {
+            const stage = document.getElementById('stage'), cv = document.getElementById('cv');
+            return B3.ready && stage.clientWidth > 0 &&
+                Math.abs(cv.width / cv.height - stage.clientWidth / stage.clientHeight) < 0.01 &&
+                Math.abs(B3.C.aspect - stage.clientWidth / stage.clientHeight) < 0.001 &&
+                cv.clientWidth === stage.clientWidth && cv.clientHeight === stage.clientHeight;
+        }""")
+
+    def test_wide_toggle_and_combined(self):
+        context = self.browser.new_context(viewport={"width": 1024, "height": 768})
+        self.addCleanup(context.close)
+        page = context.new_page()
+        page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+        page.goto(PAGE.as_uri())
+        toggle = page.locator("#wideView")
+        self.assertGreaterEqual(page.locator(".wrap").bounding_box()["width"], 900)
+        self.assert_calendar_layout(page, True)
+        toggle.uncheck()
+        self.assert_calendar_layout(page, False)
+        self.assertEqual(page.evaluate("localStorage.getItem('yyhcal.wideView')"), "off")
+        page.reload()
+        expect(toggle).not_to_be_checked()
+        self.assert_calendar_layout(page, False)
+        toggle.check()
+        self.assert_calendar_layout(page, True)
+        page.locator("#tab-organs").click()
+        self.assert_canvas(page)
+        page.locator("details.key summary").click()
+        self.assertTrue(page.locator(".tbl").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        toggle.uncheck()
+        self.assert_canvas(page)
+        toggle.check()
+        self.assert_canvas(page)
+        page.set_viewport_size({"width": 768, "height": 1024})
+        self.assert_canvas(page)
+        page.set_viewport_size({"width": 1024, "height": 768})
+        self.assert_canvas(page)
+        page.locator("#tabsMode").uncheck()
+        for selector in ["#day", ".cal", "#b3", "details.key"]:
+            expect(page.locator(selector)).to_be_visible()
+        boxes = [page.locator(selector).bounding_box()
+                 for selector in ["#day", ".cal", "#b3", "details.key"]]
+        for i, a in enumerate(boxes):
+            for b in boxes[i+1:]:
+                self.assertTrue(a["x"] + a["width"] <= b["x"] + 0.1 or
+                                b["x"] + b["width"] <= a["x"] + 0.1 or
+                                a["y"] + a["height"] <= b["y"] + 0.1 or
+                                b["y"] + b["height"] <= a["y"] + 0.1)
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assert_canvas(page)
+        page.set_viewport_size({"width": 768, "height": 1024})
+        self.assert_canvas(page)
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.assertTrue(page.locator(".tbl").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        toggle.uncheck()
+        self.assertLessEqual(page.locator(".wrap").bounding_box()["width"], 520)
+        self.assert_canvas(page)
 
     def methods_flow(self, page, cell):
         page.locator("#tab-methods").click()
@@ -318,6 +418,12 @@ class BrowserTests(unittest.TestCase):
         page.goto(PAGE.as_uri())
         expect(page.locator("#planWarning")).to_be_visible()
         expect(page.locator("#modeWarning")).to_be_visible()
+        page.set_viewport_size({"width": 1024, "height": 768})
+        expect(page.locator("#wideWarning")).to_contain_text("저장되지 않아요")
+        page.locator("#wideView").uncheck()
+        self.assert_calendar_layout(page, False)
+        page.locator("#wideView").check()
+        self.assert_calendar_layout(page, True)
         page.locator("#planAdd").get_by_label("제목").fill("시험")
         page.locator("#planAdd").get_by_text("더하기").click()
         expect(page.locator(".plan-item")).to_contain_text("시험")
@@ -338,8 +444,8 @@ class BrowserTests(unittest.TestCase):
                             "-o", str(output), "--title", "가짜 자료팩"], check=True, capture_output=True)
             return output.read_bytes()
 
-    def test_study_pack(self):
-        context = self.browser.new_context(viewport={"width": 390, "height": 844})
+    def study_pack_flow(self, width, height):
+        context = self.browser.new_context(viewport={"width": width, "height": height})
         self.addCleanup(context.close)
         page = context.new_page()
         errors = []
@@ -390,14 +496,14 @@ class BrowserTests(unittest.TestCase):
         expect(page).to_have_url(re.compile(r"#methods/pack/part1%2F"))
         reader = page.locator("#packReader")
         expect(reader).to_be_visible()
-        expect(page.locator("#appHome")).to_be_visible()
+        self.assert_home_visible(page)
         expect(reader.locator("table")).to_have_count(1)
         expect(reader.locator("script, img")).to_have_count(0)
         expect(reader.locator("#packBody")).to_contain_text("<script>")
         expect(reader.locator("#packBody")).to_contain_text("<img src=x onerror=")
         self.assertFalse(page.evaluate("Boolean(window.packAttack)"))
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-        self.assertTrue(reader.locator(".pack-table").evaluate("el => el.scrollWidth > el.clientWidth"))
+        self.assertEqual(reader.locator(".pack-table").evaluate("el => el.scrollWidth > el.clientWidth"), width < 768)
         size = reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
         page.locator("#packLarger").click()
         self.assertEqual(reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)"), size+1)
@@ -408,6 +514,7 @@ class BrowserTests(unittest.TestCase):
         expect(page).to_have_url(address)
         expect(reader).to_be_visible()
         page.wait_for_function("scrollY >= 790")
+        self.assert_home_visible(page)
         self.assertEqual(reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)"), size+1)
         page.locator("#panel-methods .tab-back").click()
         expect(page).to_have_url(url+"#methods/pack")
@@ -509,3 +616,18 @@ class BrowserTests(unittest.TestCase):
 
     def test_desktop(self):
         self.flow(1280, 800)
+
+    def test_tablet_portrait(self):
+        self.flow(768, 1024)
+
+    def test_tablet_landscape(self):
+        self.flow(1024, 768)
+
+    def test_study_pack(self):
+        self.study_pack_flow(390, 844)
+
+    def test_study_pack_tablet_portrait(self):
+        self.study_pack_flow(768, 1024)
+
+    def test_study_pack_tablet_landscape(self):
+        self.study_pack_flow(1024, 768)
