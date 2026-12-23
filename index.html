@@ -181,7 +181,7 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .plan-form{display:grid;gap:8px;margin-top:12px}
 .plan-form label{display:grid;gap:4px;font-size:13px}
 .plan-form input,.plan-form textarea,.plan-form select,.methods input[type="search"],.methods textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px}
-.plan-form button,.plan-delete{background:var(--soft);border-radius:8px;padding:8px;font-size:13px}
+.plan-form button,.plan-delete,.plan-body-link{background:var(--soft);border-radius:8px;padding:8px;font-size:13px}
 .plan-form button[type="submit"]{background:var(--ink);color:var(--surface)}
 .plan-list{list-style:none;padding:0;margin:0}
 .plan-item{border-bottom:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:start}
@@ -190,6 +190,15 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .plan-text small{display:block;color:var(--muted)}
 .plan-item.done .plan-text{text-decoration:line-through;color:var(--muted)}
 .plan-item .plan-form{grid-column:1/-1}
+.plan-item-actions{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+#packError{white-space:pre-wrap}
+#planPicker{width:min(440px,calc(100% - 24px));max-height:calc(100% - 24px);border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:16px;overflow:auto;overscroll-behavior:contain}
+#planPicker::backdrop{background:rgba(0,0,0,.6)}
+#planPickerTitle{margin:0 44px 12px 0;overflow-wrap:anywhere;font-size:18px}
+#planPickerClose{position:absolute;right:8px;top:8px;width:40px;height:40px;font-size:24px}
+#planPicker .pack-actions button{flex:0 0 auto}
+#planPickerStatus{overflow-wrap:anywhere}
+html.plan-picker-open{overflow:hidden}
 .storage-warning,.methods .storage-warning{color:var(--fire);font-size:13px}
 .method-filters{display:grid;gap:10px;margin-bottom:16px;font-size:13px}
 .method-parts,.method-toggles{display:flex;flex-wrap:wrap;gap:8px}
@@ -350,10 +359,12 @@ html.pack-image-open{overflow:hidden}
         <input id="packFile" type="file" hidden>
         <label><input id="packEnabled" type="checkbox" checked>개인 자료팩 보기</label>
         <button id="packClear" hidden>자료팩 비우기</button>
+        <label><input id="planPickerEnabled" type="checkbox" role="switch" checked>달력 추가 시 날짜 고르기</label>
       </div>
       <p id="packInfo" role="status">자료팩 확인 중…</p>
       <p id="packError" class="storage-warning" role="alert" hidden></p>
       <p id="packWarning" class="storage-warning" role="status" hidden>이 브라우저에서는 자료팩이 저장되지 않아요 — 새로고침하면 사라져요 (대체됨: 이번 화면에서만 읽기)</p>
+      <p id="planPickerWarning" class="storage-warning" role="status" hidden>날짜 고르기 설정이 저장되지 않아요</p>
       <p id="packSettingsWarning" class="storage-warning" hidden>읽기 설정이 저장되지 않아요</p>
     </section>
     <section id="packToc" class="pack-toc" hidden>
@@ -397,6 +408,23 @@ html.pack-image-open{overflow:hidden}
 <dialog id="packImageDialog" aria-label="그림 크게 보기">
   <button id="packImageClose" aria-label="그림 닫기">✕</button>
   <figure><img id="packImageLarge" alt=""><figcaption id="packImageCaption"></figcaption></figure>
+</dialog>
+<dialog id="planPicker" aria-labelledby="planPickerTitle">
+  <button id="planPickerClose" type="button" aria-label="닫기">✕</button>
+  <h2 id="planPickerTitle"></h2>
+  <div class="pack-actions" id="planQuickDates">
+    <button data-days="0">오늘</button><button data-days="1">내일</button>
+    <button data-days="2">모레</button><button data-days="7">+7일</button><button data-days="10">+10일</button>
+  </div>
+  <form id="planPickerForm" class="plan-form">
+    <label>시작일<input id="planStart" type="date" required></label>
+    <label>종료일(선택)<input id="planEnd" type="date"></label>
+    <label>메모(선택)<textarea id="planMemo" rows="2"></textarea></label>
+    <button type="submit">추가</button>
+    <button id="planPickerCancel" type="button">취소</button>
+  </form>
+  <p id="planPickerStatus" role="status"></p>
+  <div class="pack-actions"><button id="planViewDay" hidden>그 날 보기</button></div>
 </dialog>
 
 <script>/**
@@ -1607,7 +1635,7 @@ function renderPlan(){
   byId('planTitle').textContent=`${m}월 ${d}일 수련 계획`;
   byId('planContext').textContent=`${STEM[i%10]}${BR[i%12]}일 (${gzKo(i)}일) · ${e.k}(${e.h})`;
   byId('planWarning').hidden=plansStored;
-  document.querySelectorAll('.method-date').forEach(node=>node.textContent=methodDateText()+' 계획에 넣어요');
+  document.querySelectorAll('.method-date').forEach(node=>node.textContent=planPickerEnabled?'날짜를 골라 계획에 넣어요':methodDateText()+' 계획에 넣어요');
   const items=plans[key]||[], list=byId('planList');
   list.replaceChildren();
   function update(){
@@ -1629,7 +1657,19 @@ function renderPlan(){
     };
     const remove=document.createElement('button');remove.className='plan-delete';remove.textContent='지우기';
     remove.onclick=()=>{if(confirm('이 수련 계획을 지울까요?')){items.splice(index,1);update();}};
-    row.append(check,title,remove);list.append(row);
+    const actions=document.createElement('div');actions.className='plan-item-actions';
+    const doc=packDocs().find(doc=>doc.id===item.packDocId);
+    if(doc){
+      const read=document.createElement('button');read.className='plan-body-link';read.textContent='본문 보기';
+      read.onclick=()=>{
+        packEnabled=true;savePackSettings();
+        const headings=[];
+        if(item.packHeading!==undefined)packMarkdown(doc.markdown,headings,doc.id);
+        openPackHeading(doc,headings.findIndex(heading=>heading.title===item.packHeading));
+      };
+      actions.append(read);
+    }
+    actions.append(remove);row.append(check,title,actions);list.append(row);
   });
   byId('planAdd').replaceChildren(planForm(null,item=>{items.push(item);update();}));
 }
@@ -1705,17 +1745,10 @@ function methodCard(method){
   const note=document.createElement('textarea');note.rows=2;note.value=methodNotes[method.id]||'';
   note.oninput=()=>saveMethodNote(method.id,note.value);
   label.append(note);
-  const date=document.createElement('p');date.className='method-date';date.textContent=methodDateText()+' 계획에 넣어요';
+  const date=document.createElement('p');date.className='method-date';date.textContent=planPickerEnabled?'날짜를 골라 계획에 넣어요':methodDateText()+' 계획에 넣어요';
   const add=document.createElement('button');add.type='button';add.className='method-add';add.textContent='달력 계획에 추가';
   const feedback=document.createElement('span');feedback.className='method-feedback';feedback.setAttribute('role','status');
-  let timer;
-  add.onclick=()=>{
-    const key=dateKey(sel);
-    (plans[key]??=[]).push({title:method.title,time:'',memo:'',done:false,methodId:method.id});
-    savePlans();renderPlan();renderCal();
-    feedback.textContent=methodDateText()+' 계획에 넣었어요'+(plansStored?'':' · 저장되지 않아요');
-    clearTimeout(timer);timer=setTimeout(()=>feedback.textContent='',3500);
-  };
+  bindPlanAdd(add,{title:method.title,time:'',memo:'',done:false,methodId:method.id},feedback);
   card.append(title,meta,body,label,add,feedback,date);
   return card;
 }
@@ -1786,7 +1819,7 @@ function packTransaction(mode,operation){
     const request=operation(tx.objectStore('packs'));
     tx.oncomplete=()=>resolve(request.result);
     tx.onabort=()=>reject(tx.error);
-    tx.onerror=()=>reject(tx.error);
+    tx.onerror=()=>reject(tx.error||request.error);
   });
 }
 function savePackSettings(){
@@ -1825,48 +1858,85 @@ function validatePack(pack){
   }
   return pack;
 }
-async function readPackFile(file){
+function packPrefix(bytes){
+  if(!bytes.length)return '0바이트(빈 파일)';
+  if(bytes[0]===31&&bytes[1]===139)return 'gzip 압축';
+  const prefix=new TextDecoder().decode(bytes.subarray(0,256)).trimStart();
+  if(prefix.startsWith('<'))return 'HTML 문서';
+  if(prefix.startsWith('{'))return 'JSON처럼 보임({ 로 시작)';
+  return '알 수 없는 바이너리';
+}
+async function readPackFile(file,diagnostic){
+  if(file.size===0)throw new Error('빈 파일이에요');
   if(file.size>PACK_LIMIT)throw new Error('자료팩은 30MB 이하여야 해요');
-  const magic=new Uint8Array(await file.slice(0,2).arrayBuffer());
-  let stream=file.stream();
-  if(magic[0]===31&&magic[1]===139){
-    if(typeof DecompressionStream!=='function')throw new Error('이 기기는 .gz 를 풀 수 없어요 — .json 파일을 쓰세요');
-    stream=stream.pipeThrough(new DecompressionStream('gzip'));
+  let buffer;
+  try{buffer=await file.arrayBuffer();}
+  catch(err){
+    diagnostic.stage='파일 읽기(대체 읽기)';
+    console.warn('자료팩 파일 읽기 대체됨: FileReader',err?.name);
+    buffer=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result);
+      reader.onerror=()=>reject(reader.error||new Error('파일을 읽지 못했어요'));
+      reader.onabort=()=>reject(new Error('파일 읽기가 중단됐어요'));
+      reader.readAsArrayBuffer(file);
+    });
   }
-  const reader=stream.getReader(), decoder=new TextDecoder('utf-8',{fatal:true});
-  let length=0, source='';
-  try{
-    while(true){
-      const {value,done}=await reader.read();
-      if(done)break;
-      length+=value.byteLength;
-      if(length>PACK_LIMIT)throw new Error('압축을 푼 자료팩은 30MB 이하여야 해요');
-      source+=decoder.decode(value,{stream:true});
-    }
-    source+=decoder.decode();
-  }catch(err){await reader.cancel().catch(()=>{});throw err;}
+  let bytes=new Uint8Array(buffer);
+  diagnostic.prefix=packPrefix(bytes);
+  if(bytes.byteLength!==file.size)throw new Error(`파일이 덜 읽혔어요(읽은 ${bytes.byteLength.toLocaleString()} / 전체 ${file.size.toLocaleString()} 바이트)`);
+  if(bytes[0]===31&&bytes[1]===139){
+    diagnostic.stage='압축 해제';
+    if(typeof DecompressionStream!=='function')throw new Error('이 기기는 .gz 를 풀 수 없어요 — .json 파일을 쓰세요');
+    const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+    const chunks=[];let length=0;
+    try{
+      while(true){
+        const {value,done}=await reader.read();
+        if(done)break;
+        length+=value.byteLength;
+        if(length>PACK_LIMIT)throw new Error('압축을 푼 자료팩은 30MB 이하여야 해요');
+        chunks.push(value);
+      }
+    }catch(err){await reader.cancel().catch(()=>{});throw err;}
+    bytes=new Uint8Array(length);
+    let offset=0;
+    for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  }
+  diagnostic.stage='JSON 해석';
+  const source=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replace(/^\uFEFF/,'').trim();
   let pack;
-  try{pack=JSON.parse(source);}catch(err){throw new Error('JSON 형식이 틀려요');}
+  try{pack=JSON.parse(source);}
+  catch(err){
+    // 브라우저 메시지에 들어 있는 본문 발췌는 표시하지 않는다.
+    const message=String(err.message||err).replace(/"[\s\S]*"/g,'[생략]').replace(/'[\s\S]*'/g,'[생략]').slice(0,240);
+    throw new Error(message);
+  }
+  diagnostic.stage='자료팩 형식 검사';
   return validatePack(pack);
 }
 async function importPack(file){
   if(!file||packBusy)return;
   packBusy=true;renderPackControls();packError('');
+  const diagnostic={stage:'파일 읽기',prefix:file.size?'알 수 없는 바이너리':'0바이트(빈 파일)'};
   try{
-    const pack=await readPackFile(file);
+    const pack=await readPackFile(file,diagnostic);
     if(packRecord&&!confirm('기존 자료팩을 바꿔 넣을까요?'))return;
     const record={pack,size:file.size,importedAt:new Date().toISOString()};
+    diagnostic.stage='브라우저 저장';
     if(packDb){
       try{await packTransaction('readwrite',store=>store.put(record,'current'));}
-      catch(err){packError('자료팩을 저장하지 못했어요. 기존 자료팩을 유지합니다.');return;}
+      catch(err){throw new Error((err?.name||'Error')+': '+(err?.message||'자료팩을 저장하지 못했어요')+' · 기존 자료팩을 유지합니다.');}
     }else packStorageWarning();
     rememberPackPosition();
     packRecord=record;packEnabled=true;savePackSettings();
     byId('packSearch').value='';
     activePackDoc=null;
     if(tabsMode&&currentTab()==='methods')goTab('methods/pack',true);
-  }catch(err){packError('불러오기 실패 — '+String(err.message||err));}
-  finally{packBusy=false;renderPack();}
+  }catch(err){
+    packError(`불러오기 실패 — ${diagnostic.stage}\n파일: ${file.name} · ${file.size.toLocaleString()} 바이트\n앞부분: ${diagnostic.prefix}\n원인: ${String(err?.message||err)}`);
+  }
+  finally{packBusy=false;renderPack();renderPlan();}
 }
 async function clearPack(){
   if(!packRecord||packBusy||!confirm('개인 자료팩을 비울까요?'))return;
@@ -1876,7 +1946,7 @@ async function clearPack(){
     rememberPackPosition();activePackDoc=null;packRecord=null;
     if(tabsMode&&currentTab()==='methods')goTab('methods',true);
   }catch(err){packError('자료팩을 비우지 못했어요');}
-  finally{packBusy=false;renderPack();}
+  finally{packBusy=false;renderPack();renderPlan();}
 }
 function packDocs(){
   return packRecord?[...packRecord.pack.documents].sort((a,b)=>
@@ -1898,15 +1968,107 @@ function packPlanButton(doc,feedback,heading){
   return button;
 }
 function bindPackPlan(button,doc,feedback,heading){
+  const item={title:heading?doc.title+' · '+heading:doc.title,time:'',memo:'',done:false,packDocId:doc.id};
+  if(heading!==undefined)item.packHeading=heading;
+  bindPlanAdd(button,item,feedback);
+}
+const PLAN_PICKER_KEY='yyhcal.planPicker.v1';
+let planPickerEnabled=true, planPickerOrigin=null, planPickerItem=null, planFirstDay=null;
+function dateFromKey(key){
+  const [y,m,d]=key.split('-').map(Number);
+  return {y,m,d};
+}
+function daysAfter(date,days){
+  const n=new Date(date.y,date.m-1,date.d+days,12);
+  return {y:n.getFullYear(),m:n.getMonth()+1,d:n.getDate()};
+}
+function samePlan(a,b){
+  return b.packDocId?a.packDocId===b.packDocId&&a.packHeading===b.packHeading:a.methodId===b.methodId;
+}
+function bindPlanAdd(button,item,feedback){
   let timer;
   button.onclick=()=>{
-    const item={title:heading?doc.title+' · '+heading:doc.title,time:'',memo:'',done:false,packDocId:doc.id};
-    if(heading!==undefined)item.packHeading=heading;
-    (plans[dateKey(sel)]??=[]).push(item);
-    savePlans();renderPlan();renderCal();
-    feedback.textContent=methodDateText()+' 계획에 넣었어요'+(plansStored?'':' · 저장되지 않아요');
+    if(planPickerEnabled){
+      planPickerOrigin=button;planPickerItem=item;planFirstDay=null;
+      byId('planPickerTitle').textContent=item.title;
+      byId('planStart').value=dateKey(sel);
+      byId('planEnd').value='';byId('planMemo').value='';
+      byId('planPickerStatus').textContent='';byId('planViewDay').hidden=true;
+      document.documentElement.classList.add('plan-picker-open');
+      byId('planPicker').showModal();
+      return;
+    }
+    const items=plans[dateKey(sel)]??=[];
+    if(items.some(existing=>samePlan(existing,item)))feedback.textContent='이미 같은 날에 있어요';
+    else{
+      items.push({...item});savePlans();renderPlan();renderCal();
+      feedback.textContent=methodDateText()+' 계획에 넣었어요'+(plansStored?'':' · 저장되지 않아요');
+    }
     clearTimeout(timer);timer=setTimeout(()=>feedback.textContent='',3500);
   };
+}
+function initPlanPicker(){
+  const toggle=byId('planPickerEnabled'), dialog=byId('planPicker'), status=byId('planPickerStatus');
+  try{planPickerEnabled=localStorage.getItem(PLAN_PICKER_KEY)!=='off';}
+  catch(err){byId('planPickerWarning').hidden=false;}
+  toggle.checked=planPickerEnabled;
+  toggle.onchange=()=>{
+    planPickerEnabled=toggle.checked;
+    try{localStorage.setItem(PLAN_PICKER_KEY,toggle.checked?'on':'off');byId('planPickerWarning').hidden=true;}
+    catch(err){byId('planPickerWarning').hidden=false;}
+    renderPlan();
+  };
+  function close(){
+    dialog.close();
+    document.documentElement.classList.remove('plan-picker-open');
+    planPickerOrigin?.focus({preventScroll:true});
+  }
+  byId('planPickerClose').onclick=close;
+  byId('planPickerCancel').onclick=close;
+  dialog.oncancel=event=>{event.preventDefault();close();};
+  dialog.onclick=event=>{
+    const rect=dialog.getBoundingClientRect();
+    if(event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))close();
+  };
+  byId('planQuickDates').querySelectorAll('button').forEach(button=>button.onclick=()=>{
+    byId('planStart').value=dateKey(daysAfter(today(),Number(button.dataset.days)));
+  });
+  byId('planPickerForm').onsubmit=event=>{
+    event.preventDefault();
+    const start=byId('planStart').value,end=byId('planEnd').value||start;
+    byId('planViewDay').hidden=true;planFirstDay=null;
+    if(!start||end<start){status.textContent='종료일은 시작일보다 앞설 수 없어요';return;}
+    const dates=[];
+    for(let day=dateFromKey(start);dateKey(day)<=end;day=daysAfter(day,1)){
+      dates.push(dateKey(day));
+      if(dates.length>31){status.textContent='기간은 31일 이하여야 해요';return;}
+    }
+    const added=[];
+    for(const key of dates){
+      const items=plans[key]??=[];
+      if(items.some(item=>samePlan(item,planPickerItem)))continue;
+      items.push({...planPickerItem,memo:byId('planMemo').value.trim()});added.push(key);
+    }
+    if(!added.length){status.textContent='이미 같은 날에 있어요';return;}
+    savePlans();renderPlan();renderCal();
+    const skipped=dates.length-added.length;
+    status.textContent=(added.length===1?`${added[0]}에 "${planPickerItem.title}" 추가됨`:`${added.length}일치 추가됨`)+
+      (skipped?` (이미 있어 ${skipped}일 건너뜀)`:'')+(plansStored?'':' · 저장되지 않아요');
+    planFirstDay=added[0];byId('planViewDay').hidden=false;
+  };
+  byId('planViewDay').onclick=()=>{
+    if(!planFirstDay)return;
+    close();sel=dateFromKey(planFirstDay);view={y:sel.y,m:sel.m};goTab('cal');render();
+  };
+}
+function openPackHeading(doc,index){
+  goTab(packRoute(doc));
+  if(index<0)return;
+  requestAnimationFrame(()=>{
+    if(activePackDoc!==doc)return;
+    const target=byId('pack-heading-'+index);
+    if(target)window.scrollTo(0,window.scrollY+target.getBoundingClientRect().top-document.querySelector('.app-head').offsetHeight-12);
+  });
 }
 function renderPackControls(){
   byId('packImport').disabled=!packReady||packBusy;
@@ -1953,14 +2115,7 @@ function renderPackToc(docs){
           const sub=document.createElement('div');sub.className='pack-subheading';sub.dataset.level=level;
           const subrow=document.createElement('div');subrow.className='pack-row';
           const link=document.createElement('button');link.className='pack-heading-link';link.textContent=title;
-          link.onclick=()=>{
-            goTab(packRoute(doc));
-            requestAnimationFrame(()=>{
-              if(activePackDoc!==doc)return;
-              const target=byId('pack-heading-'+index);
-              window.scrollTo(0,window.scrollY+target.getBoundingClientRect().top-document.querySelector('.app-head').offsetHeight-12);
-            });
-          };
+          link.onclick=()=>openPackHeading(doc,index);
           const status=document.createElement('div');status.setAttribute('role','status');
           subrow.append(link,packPlanButton(doc,status,title));sub.append(subrow,status);subheadings.append(sub);
         });
@@ -2108,6 +2263,7 @@ function renderPack(){
   requestAnimationFrame(()=>{if(activePackDoc===doc)window.scrollTo(0,position);});
 }
 async function initPack(){
+  initPlanPicker();
   try{
     packEnabled=localStorage.getItem(PACK_VIEW_KEY)!=='off';
     packLegacy=localStorage.getItem(PACK_LEGACY_KEY)==='on';
@@ -2164,7 +2320,7 @@ async function initPack(){
     packDb=await openPackDb();
     packRecord=await packTransaction('readonly',store=>store.get('current'))||null;
   }catch(err){packDb=null;packStorageWarning();}
-  packReady=true;
+  packReady=true;renderPlan();
   if(tabsMode&&packRecord&&packEnabled&&location.hash==='#methods')goTab('methods/pack',true);
   else renderPack();
 }

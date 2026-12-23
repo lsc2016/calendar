@@ -1,5 +1,6 @@
 """Calendar page structure, unchanged calculations, and browser flows."""
 import os
+import base64
 import gzip
 import json
 import sys
@@ -329,6 +330,7 @@ class BrowserTests(unittest.TestCase):
     def methods_flow(self, page, cell):
         page.locator("#tab-methods").click()
         methods = page.locator("#panel-methods")
+        page.locator("#planPickerEnabled").uncheck()
         cards = methods.locator(".method-card")
         first = methods.locator(".method-part[data-part='1']")
         second = methods.locator(".method-part[data-part='2']")
@@ -431,6 +433,8 @@ class BrowserTests(unittest.TestCase):
         expect(page.locator("#planWarning")).to_be_visible()
         page.locator("#tab-methods").click()
         expect(page.locator("#methodWarning")).to_be_visible()
+        page.locator("#planPickerEnabled").uncheck()
+        expect(page.locator("#planPickerWarning")).to_be_visible()
         card = page.locator(".method-card").first
         card.get_by_label("개인 메모").fill("시험")
         expect(page.locator("#methodWarning")).to_be_visible()
@@ -468,6 +472,7 @@ class BrowserTests(unittest.TestCase):
         page.goto(url)
         page.locator("#tab-methods").click()
         expect(page.locator("#packImport")).to_be_enabled()
+        page.locator("#planPickerEnabled").uncheck()
         expect(page.locator("#packLegacy")).to_be_hidden()
         expect(page.locator(".method-card:visible")).to_have_count(35)
         data = self.make_pack()
@@ -708,6 +713,7 @@ class BrowserTests(unittest.TestCase):
         expect(page.locator(".method-card").first.get_by_label("개인 메모")).to_have_value("가짜 메모")
         page.locator("#appHome").click()
         expect(page.locator("#planList")).to_contain_text("구름 관찰")
+        expect(page.locator("#planList .plan-body-link")).to_have_count(0)
         page.locator("#tabsMode").uncheck()
         page.goto(url+"#methods/pack/part1%2F02-%ED%91%9C")
         expect(page.locator("#panel-cal")).to_be_visible()
@@ -754,7 +760,7 @@ class BrowserTests(unittest.TestCase):
                 for invalid in ("javascript:alert(1)", "data:text/html;base64,abc", "https://example.invalid/x.png", [], None):
                     bad = dict(pack, assets={"x": invalid} if isinstance(invalid, str) else invalid)
                     upload(bad)
-                    expect(page.locator("#packError")).to_have_text("불러오기 실패 — 그림 자료가 틀려요")
+                    expect(page.locator("#packError")).to_contain_text("원인: 그림 자료가 틀려요")
                     expect(info).to_have_text(original_info)
                     expect(page.locator("#packImport")).to_be_enabled()
                 page.get_by_role("button", name="가짜 원 그리기", exact=True).click()
@@ -861,6 +867,260 @@ class BrowserTests(unittest.TestCase):
         expect(page.locator("#packWarning")).to_contain_text("대체됨")
         page.reload()
         expect(page.locator("#packInfo")).to_have_text("불러온 자료팩이 없어요")
+
+    def test_large_and_unusual_packs(self):
+        with self.browser.new_context() as context:
+            page = context.new_page()
+            page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+            page.goto(PAGE.as_uri()+"#methods")
+            page.on("dialog", lambda dialog: dialog.accept())
+            info = page.locator("#packInfo")
+            picker = page.locator("#packFile")
+            for size in (2_500_000, 5_000_000, 3_000_000):
+                pack = json.loads(self.make_pack())
+                pack["title"] = f"가짜 큰 자료팩 {size}"
+                if size == 3_000_000:
+                    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/><!--' + b"x" * (size * 3 // 4) + b'--></svg>'
+                    doc = pack["documents"][0]
+                    directory = doc["id"].rpartition("/")[0]
+                    asset = (directory + "/" if directory else "") + "image.svg"
+                    pack["assets"] = {asset: "data:image/svg+xml;base64," + base64.b64encode(svg).decode()}
+                    doc["markdown"] += "\n![그림](image.svg)"
+                else:
+                    pack["documents"][0]["markdown"] += "\n" + ("가" * (size // 3))
+                data = json.dumps(pack, ensure_ascii=False).encode()
+                for name, buffer in (("large.json", data), ("large.json.gz", gzip.compress(data))):
+                    with self.subTest(size=size, name=name):
+                        expect(page.locator("#packImport")).to_be_enabled()
+                        picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": buffer})
+                        expect(info).to_contain_text(f"{pack['title']} · 문서 5개 · {len(buffer):,} 바이트")
+                        expect(page.locator("#packError")).to_be_hidden()
+                        page.reload()
+                        expect(info).to_contain_text(f"{pack['title']} · 문서 5개 · {len(buffer):,} 바이트")
+                        if size == 3_000_000:
+                            page.locator("#packList .pack-link").first.click()
+                            expect(page.locator("#packBody figure img")).to_be_visible()
+                            page.wait_for_function("document.querySelector('#packBody figure img').naturalWidth === 8")
+                            page.locator("#panel-methods .tab-back").click()
+            for name, buffer in (("renamed.json", gzip.compress(self.make_pack())),
+                                 ("plain.json.gz", self.make_pack()),
+                                 ("bom.json", b"\xef\xbb\xbf  " + self.make_pack() + b"  ")):
+                expect(page.locator("#packImport")).to_be_enabled()
+                picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": buffer})
+                expect(info).to_contain_text(f"가짜 자료팩 · 문서 5개 · {len(buffer):,} 바이트")
+                expect(page.locator("#packError")).to_be_hidden()
+
+    def test_import_diagnostics(self):
+        with self.browser.new_context() as context:
+            page = context.new_page()
+            page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+            page.goto(PAGE.as_uri()+"#methods")
+            page.on("dialog", lambda dialog: dialog.accept())
+            picker = page.locator("#packFile")
+            error = page.locator("#packError")
+            info = page.locator("#packInfo")
+            def upload(name, data):
+                expect(page.locator("#packImport")).to_be_enabled()
+                picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
+            upload("good.json", self.make_pack())
+            expect(info).to_contain_text("가짜 자료팩")
+            original = info.inner_text()
+            for name, data, stage, prefix, cause in (
+                ("empty.json", b"", "파일 읽기", "0바이트", "빈 파일이에요"),
+                ("html.json", b"<!DOCTYPE html><html>secret body</html>", "JSON 해석", "HTML 문서", "원인:"),
+                ("broken.json", b'{"title":', "JSON 해석", "JSON처럼 보임", "원인:"),
+                ("broken.gz", b"\x1f\x8bgarbage", "압축 해제", "gzip 압축", "원인:"),
+                ("invalid-utf8.json", b'{"title":"\xff"}', "JSON 해석", "JSON처럼 보임", "원인:"),
+                ("too-large.gz", gzip.compress(b"x" * (30*1024*1024+1)), "압축 해제", "gzip 압축", "30MB 이하여야 해요"),
+                ("bad.json", b'{"format":"wrong"}', "자료팩 형식 검사", "JSON처럼 보임", "자료팩 형식 이름이 틀려요"),
+            ):
+                with self.subTest(name=name):
+                    upload(name, data)
+                    expect(error).to_contain_text("불러오기 실패 — "+stage)
+                    expect(error).to_contain_text(f"파일: {name} · {len(data):,} 바이트")
+                    expect(error).to_contain_text("앞부분: "+prefix)
+                    expect(error).to_contain_text(cause)
+                    self.assertNotIn("secret body", error.inner_text())
+                    expect(info).to_have_text(original)
+            page.evaluate("""() => {
+                const original=File.prototype.arrayBuffer;
+                File.prototype.arrayBuffer=async function(){return (await original.call(this)).slice(0,3)};
+            }""")
+            upload("short.json", self.make_pack())
+            expect(error).to_contain_text("파일이 덜 읽혔어요")
+            expect(error).to_contain_text("불러오기 실패 — 파일 읽기")
+            page.reload()
+            expect(info).to_have_text(original)
+            warnings = []
+            page.on("console", lambda message: warnings.append(message.text) if message.type == "warning" else None)
+            page.evaluate("""() => {
+                File.prototype.arrayBuffer=async function(){throw new Error('arrayBuffer unavailable')};
+                FileReader.prototype.readAsArrayBuffer=function(){throw new Error('FileReader unavailable')};
+            }""")
+            upload("fallback-error.json", self.make_pack())
+            expect(error).to_contain_text("파일 읽기(대체 읽기)")
+            expect(error).to_contain_text("FileReader unavailable")
+            self.assertTrue(any("대체됨: FileReader" in warning for warning in warnings))
+            expect(info).to_have_text(original)
+            page.reload()
+            expect(info).to_have_text(original)
+            warnings.clear()
+            page.evaluate("""() => {
+                File.prototype.arrayBuffer=async function(){throw new Error('arrayBuffer unavailable')};
+            }""")
+            fallback_pack = json.loads(self.make_pack())
+            fallback_pack["title"] = "대체 읽기 시험 자료팩"
+            upload("fallback.json", json.dumps(fallback_pack).encode())
+            expect(info).to_contain_text("대체 읽기 시험 자료팩")
+            expect(error).to_be_hidden()
+            self.assertTrue(any("대체됨: FileReader" in warning for warning in warnings))
+            page.reload()
+            expect(info).to_contain_text("대체 읽기 시험 자료팩")
+            original = info.inner_text()
+            page.evaluate("""() => {
+                IDBObjectStore.prototype.put=function(){throw new DOMException('disk full','QuotaExceededError')};
+            }""")
+            upload("replacement.json", self.make_pack())
+            expect(error).to_contain_text("불러오기 실패 — 브라우저 저장")
+            expect(error).to_contain_text("QuotaExceededError")
+            expect(error).to_contain_text("기존 자료팩을 유지합니다")
+            expect(info).to_have_text(original)
+            page.reload()
+            expect(info).to_have_text(original)
+
+    def test_plan_picker(self):
+        with self.browser.new_context(viewport={"width":360,"height":640}) as context:
+            page = context.new_page()
+            page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+            url = PAGE.as_uri()
+            page.goto(url+"#methods")
+            expect(page.locator("#packImport")).to_be_enabled()
+            picker = page.locator("#planPicker")
+            toggle = page.locator("#planPickerEnabled")
+            expect(toggle).to_be_checked()
+            legacy = page.locator(".method-add").first
+            legacy.click()
+            expect(picker).to_be_visible()
+            expect(page.locator("#planStart")).to_have_value(page.evaluate("dateKey(sel)"))
+            address = page.url
+            for width,height in ((360,640),(768,1024),(1024,768),(1280,800)):
+                page.set_viewport_size({"width":width,"height":height})
+                box = picker.bounding_box()
+                self.assertGreaterEqual(box["x"],0)
+                self.assertGreaterEqual(box["y"],0)
+                self.assertLessEqual(box["x"]+box["width"],width)
+                self.assertLessEqual(box["y"]+box["height"],height)
+                expect(page.locator("#planPickerClose")).to_be_in_viewport()
+            for action in ("close","cancel","escape","outside"):
+                if action == "close":
+                    page.locator("#planPickerClose").click()
+                elif action == "cancel":
+                    page.locator("#planPickerCancel").click()
+                elif action == "escape":
+                    page.keyboard.press("Escape")
+                else:
+                    page.mouse.click(2,2)
+                expect(picker).to_be_hidden()
+                expect(legacy).to_be_focused()
+                expect(page).to_have_url(address)
+                legacy.click()
+            for days in (0,1,2,7,10):
+                page.locator(f'#planQuickDates [data-days="{days}"]').click()
+                expect(page.locator("#planStart")).to_have_value(page.evaluate(f"dateKey(daysAfter(today(),{days}))"))
+            future = page.evaluate("dateKey(daysAfter(today(),10))")
+            picker.get_by_role("button",name="추가",exact=True).click()
+            expect(page.locator("#planPickerStatus")).to_contain_text(future+"에")
+            page.locator("#planViewDay").click()
+            expect(page).to_have_url(url)
+            expect(page.locator("#planList")).to_contain_text("고정보법")
+            self.assertEqual(page.evaluate("dateKey(sel)"),future)
+            page.locator("#tab-methods").click()
+            page.locator("#packFile").set_input_files({"name":"fake.json","mimeType":"application/json","buffer":self.make_pack()})
+            expect(page.locator("#packInfo")).to_contain_text("가짜 자료팩")
+            star = page.locator(".pack-entry").filter(has=page.get_by_role("button",name="별 관찰",exact=True))
+            chapter = star.get_by_role("button",name="별 관찰 달력 계획에 추가",exact=True)
+            chapter.click()
+            expect(page.locator("#planPickerTitle")).to_have_text("별 관찰")
+            page.locator("#planQuickDates [data-days='1']").click()
+            tomorrow = page.evaluate("dateKey(daysAfter(today(),1))")
+            picker.get_by_role("button",name="추가",exact=True).click()
+            expect(page.locator("#planPickerStatus")).to_have_text(tomorrow+'에 "별 관찰" 추가됨')
+            page.locator("#planViewDay").click()
+            expect(page.locator("#planList")).to_contain_text("별 관찰")
+            expect(page.locator(".cell.sel .plan-marker")).to_have_text("●")
+            page.locator("#planList .plan-body-link").click()
+            expect(page).to_have_url(re.compile(r"#methods/pack/part1%2F10-"))
+            expect(page.locator("#packTitle")).to_have_text("별 관찰")
+            page.locator("#packAdd").click()
+            expect(picker).to_be_visible()
+            page.locator("#planPickerCancel").click()
+            page.locator("#panel-methods .tab-back").click()
+            expect(page).to_have_url(url)
+            page.locator("#tab-methods").click()
+            star.locator(".pack-expand").click()
+            star.get_by_role("button",name="별 관찰 · 보랏빛솜별 기록 달력 계획에 추가").click()
+            expect(page.locator("#planPickerTitle")).to_contain_text("보랏빛솜별 기록")
+            start=page.locator("#planStart")
+            end=page.locator("#planEnd")
+            month = page.evaluate("dateKey(daysAfter({y:today().y,m:today().m+2,d:1},0)).slice(0,7)")
+            start.fill(month+"-10")
+            end.fill(month+"-09")
+            submit=picker.get_by_role("button",name="추가",exact=True)
+            submit.click()
+            expect(page.locator("#planPickerStatus")).to_contain_text("앞설 수 없어요")
+            end.fill(page.evaluate("(key)=>dateKey(daysAfter(dateFromKey(key),32))", month+"-10"))
+            submit.click()
+            expect(page.locator("#planPickerStatus")).to_contain_text("31일")
+            end.fill(month+"-12")
+            page.locator("#planMemo").fill("기간 메모")
+            submit.click()
+            expect(page.locator("#planPickerStatus")).to_have_text("3일치 추가됨")
+            start.fill(month+"-11")
+            end.fill(month+"-13")
+            submit.click()
+            expect(page.locator("#planPickerStatus")).to_contain_text("이미 있어 2일 건너뜀")
+            start.fill(month+"-10")
+            end.fill(month+"-12")
+            submit.click()
+            expect(page.locator("#planPickerStatus")).to_have_text("이미 같은 날에 있어요")
+            stored=page.evaluate("JSON.parse(localStorage.getItem('yyhcal.plans.v1'))")
+            for day in range(10,14):
+                items=stored[f"{month}-{day}"]
+                self.assertEqual(len(items),1)
+                self.assertEqual(items[0]["memo"],"기간 메모")
+                self.assertEqual(items[0]["packHeading"],"보랏빛솜별 기록")
+            self.assertEqual(len(stored[tomorrow]),1)
+            self.assertEqual(len(stored[future]),1)
+            page.locator("#planPickerClose").click()
+            page.reload()
+            expect(toggle).to_be_checked()
+            page.locator("#tab-cal").click()
+            # Select the saved future date using the calendar navigation.
+            page.locator("#next").click()
+            page.locator("#next").click()
+            page.locator(".cell[data-d='10']").click()
+            expect(page.locator("#planList")).to_contain_text("기간 메모")
+            for day in (10,11,12,13):
+                expect(page.locator(f".cell[data-d='{day}'] .plan-marker")).to_have_text("●")
+            page.locator("#planList .plan-body-link").click()
+            expect(page.locator("#packTitle")).to_have_text("별 관찰")
+            page.wait_for_function("""() => {
+                const r=document.querySelector('#pack-heading-1').getBoundingClientRect();
+                return r.top>=document.querySelector('.app-head').getBoundingClientRect().bottom && r.bottom<=innerHeight;
+            }""")
+            self.assert_home_visible(page)
+            page.go_back()
+            expect(page).to_have_url(url)
+            page.locator("#planList .plan-body-link").click()
+            page.locator("#appHome").click()
+            expect(page).to_have_url(url)
+            page.locator("#tab-methods").click()
+            toggle.uncheck()
+            chapter.click()
+            expect(picker).to_be_hidden()
+            expect(star.locator(":scope > [role=status]")).to_contain_text("계획에 넣었어요")
+            page.reload()
+            expect(toggle).not_to_be_checked()
 
     def test_mobile(self):
         self.flow(390, 844)
