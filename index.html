@@ -192,11 +192,21 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .plan-item .plan-form{grid-column:1/-1}
 .plan-item-actions{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
 #packError{white-space:pre-wrap}
-#planPicker{width:min(440px,calc(100% - 24px));max-height:calc(100% - 24px);border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:16px;overflow:auto;overscroll-behavior:contain}
+#planPicker{width:min(440px,calc(100% - 24px));max-height:calc(100% - 24px);border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);padding:12px;overflow:auto;overscroll-behavior:contain}
 #planPicker::backdrop{background:rgba(0,0,0,.6)}
 #planPickerTitle{margin:0 44px 12px 0;overflow-wrap:anywhere;font-size:18px}
 #planPickerClose{position:absolute;right:8px;top:8px;width:40px;height:40px;font-size:24px}
 #planPicker .pack-actions button{flex:0 0 auto}
+#planPicker .plan-picker-month{display:grid;grid-template-columns:40px 1fr 40px;align-items:center;text-align:center;margin-bottom:8px;font-weight:700}
+#planPicker .plan-picker-month button{height:40px;background:var(--soft);border-radius:8px;font-size:24px}
+.plan-picker-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center;align-items:center}
+.plan-picker-grid span{font-size:12px;color:var(--muted)}
+#planPickGrid button{position:relative;min-height:40px;border:1px solid var(--line);border-radius:8px;font-size:14px;padding:4px 0}
+#planPickGrid button[aria-pressed="true"]{background:var(--ink);color:var(--surface)}
+#planPickGrid button.today{border:2px solid var(--wood);font-weight:700}
+#planPickGrid button.already::after{content:'●';position:absolute;bottom:1px;right:3px;color:var(--wood);font-size:9px}
+#planPicker #planPickerAdd{background:var(--ink);color:var(--surface)}
+#planPickerAdd:disabled{opacity:.5}
 #planPickerStatus{overflow-wrap:anywhere}
 html.plan-picker-open{overflow:hidden}
 .storage-warning,.methods .storage-warning{color:var(--fire);font-size:13px}
@@ -412,17 +422,17 @@ html.pack-image-open{overflow:hidden}
 <dialog id="planPicker" aria-labelledby="planPickerTitle">
   <button id="planPickerClose" type="button" aria-label="닫기">✕</button>
   <h2 id="planPickerTitle"></h2>
-  <div class="pack-actions" id="planQuickDates">
-    <button data-days="0">오늘</button><button data-days="1">내일</button>
-    <button data-days="2">모레</button><button data-days="7">+7일</button><button data-days="10">+10일</button>
+  <div class="plan-picker-month">
+    <button id="planPickPrev" type="button" aria-label="이전 달">‹</button>
+    <span id="planPickMonth" aria-live="polite"></span>
+    <button id="planPickNext" type="button" aria-label="다음 달">›</button>
   </div>
-  <form id="planPickerForm" class="plan-form">
-    <label>시작일<input id="planStart" type="date" required></label>
-    <label>종료일(선택)<input id="planEnd" type="date"></label>
-    <label>메모(선택)<textarea id="planMemo" rows="2"></textarea></label>
-    <button type="submit">추가</button>
+  <div class="plan-picker-grid"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+  <div id="planPickGrid" class="plan-picker-grid" aria-label="날짜 선택"></div>
+  <div class="pack-actions">
+    <button id="planPickerAdd" type="button" disabled>선택한 0일 추가</button>
     <button id="planPickerCancel" type="button">취소</button>
-  </form>
+  </div>
   <p id="planPickerStatus" role="status"></p>
   <div class="pack-actions"><button id="planViewDay" hidden>그 날 보기</button></div>
 </dialog>
@@ -1974,6 +1984,8 @@ function bindPackPlan(button,doc,feedback,heading){
 }
 const PLAN_PICKER_KEY='yyhcal.planPicker.v1';
 let planPickerEnabled=true, planPickerOrigin=null, planPickerItem=null, planFirstDay=null;
+let planPickMonth;
+const planPickDates=new Set();
 function dateFromKey(key){
   const [y,m,d]=key.split('-').map(Number);
   return {y,m,d};
@@ -1985,14 +1997,42 @@ function daysAfter(date,days){
 function samePlan(a,b){
   return b.packDocId?a.packDocId===b.packDocId&&a.packHeading===b.packHeading:a.methodId===b.methodId;
 }
+function updatePlanPickCount(){
+  const add=byId('planPickerAdd');
+  add.textContent=`선택한 ${planPickDates.size}일 추가`;
+  add.disabled=planPickDates.size===0;
+}
+function renderPlanPickGrid(){
+  const {y,m}=planPickMonth, grid=byId('planPickGrid'), now=today();
+  byId('planPickMonth').textContent=`${y}년 ${m}월`;
+  grid.replaceChildren();
+  const offset=new Date(y,m-1,1).getDay(), last=new Date(y,m,0).getDate();
+  for(let d=1;d<=last;d++){
+    const date={y,m,d}, key=dateKey(date), button=document.createElement('button');
+    const already=(plans[key]||[]).some(item=>samePlan(item,planPickerItem));
+    button.type='button';button.textContent=d;button.dataset.date=key;
+    if(d===1)button.style.gridColumnStart=offset+1;
+    button.classList.toggle('today',same(date,now));
+    button.classList.toggle('already',already);
+    button.disabled=already;
+    button.setAttribute('aria-label',key+(already?' · 이미 있음':''));
+    button.setAttribute('aria-pressed',String(planPickDates.has(key)));
+    button.onclick=()=>{
+      if(planPickDates.has(key))planPickDates.delete(key);else planPickDates.add(key);
+      button.setAttribute('aria-pressed',String(planPickDates.has(key)));
+      updatePlanPickCount();
+    };
+    grid.append(button);
+  }
+  updatePlanPickCount();
+}
 function bindPlanAdd(button,item,feedback){
   let timer;
   button.onclick=()=>{
     if(planPickerEnabled){
       planPickerOrigin=button;planPickerItem=item;planFirstDay=null;
       byId('planPickerTitle').textContent=item.title;
-      byId('planStart').value=dateKey(sel);
-      byId('planEnd').value='';byId('planMemo').value='';
+      planPickMonth={y:sel.y,m:sel.m};planPickDates.clear();renderPlanPickGrid();
       byId('planPickerStatus').textContent='';byId('planViewDay').hidden=true;
       document.documentElement.classList.add('plan-picker-open');
       byId('planPicker').showModal();
@@ -2030,25 +2070,22 @@ function initPlanPicker(){
     const rect=dialog.getBoundingClientRect();
     if(event.target===dialog&&(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom))close();
   };
-  byId('planQuickDates').querySelectorAll('button').forEach(button=>button.onclick=()=>{
-    byId('planStart').value=dateKey(daysAfter(today(),Number(button.dataset.days)));
-  });
-  byId('planPickerForm').onsubmit=event=>{
-    event.preventDefault();
-    const start=byId('planStart').value,end=byId('planEnd').value||start;
+  function moveMonth(delta){
+    const date=new Date(planPickMonth.y,planPickMonth.m-1+delta,1);
+    planPickMonth={y:date.getFullYear(),m:date.getMonth()+1};renderPlanPickGrid();
+  }
+  byId('planPickPrev').onclick=()=>moveMonth(-1);
+  byId('planPickNext').onclick=()=>moveMonth(1);
+  byId('planPickerAdd').onclick=()=>{
+    const dates=[...planPickDates].sort();
     byId('planViewDay').hidden=true;planFirstDay=null;
-    if(!start||end<start){status.textContent='종료일은 시작일보다 앞설 수 없어요';return;}
-    const dates=[];
-    for(let day=dateFromKey(start);dateKey(day)<=end;day=daysAfter(day,1)){
-      dates.push(dateKey(day));
-      if(dates.length>31){status.textContent='기간은 31일 이하여야 해요';return;}
-    }
     const added=[];
     for(const key of dates){
       const items=plans[key]??=[];
       if(items.some(item=>samePlan(item,planPickerItem)))continue;
-      items.push({...planPickerItem,memo:byId('planMemo').value.trim()});added.push(key);
+      items.push({...planPickerItem});added.push(key);
     }
+    planPickDates.clear();renderPlanPickGrid();
     if(!added.length){status.textContent='이미 같은 날에 있어요';return;}
     savePlans();renderPlan();renderCal();
     const skipped=dates.length-added.length;
