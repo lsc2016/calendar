@@ -581,13 +581,55 @@ class BrowserTests(unittest.TestCase):
         reader = page.locator("#packReader")
         expect(reader).to_be_visible()
         self.assert_home_visible(page)
-        expect(reader.locator("table")).to_have_count(1)
+        expect(reader.locator("table")).to_have_count(5)
         expect(reader.locator("script, img")).to_have_count(0)
         expect(reader.locator("#packBody")).to_contain_text("<script>")
         expect(reader.locator("#packBody")).to_contain_text("<img src=x onerror=")
         self.assertFalse(page.evaluate("Boolean(window.packAttack)"))
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
-        self.assertEqual(reader.locator(".pack-table").evaluate("el => el.scrollWidth > el.clientWidth"), width < 768)
+        tables = reader.locator(".pack-table").evaluate_all("""wrappers => wrappers.map(wrapper => {
+            const table = wrapper.querySelector('table');
+            const headers = Array.from(table.querySelectorAll('th'), th => th.getBoundingClientRect());
+            const original = table.querySelector('td');
+            const style = getComputedStyle(original);
+            return {kind: table.dataset.kind, cols: Number(table.dataset.cols),
+                width: table.getBoundingClientRect().width, available: wrapper.clientWidth,
+                overflow: wrapper.scrollWidth > wrapper.clientWidth,
+                widths: headers.map(rect => rect.width), lefts: headers.map(rect => rect.left),
+                height: original.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight),
+                fontSize: parseFloat(style.fontSize), layout: getComputedStyle(table).tableLayout,
+                align: style.verticalAlign, wordBreak: style.wordBreak, wrap: style.overflowWrap};
+        })""")
+        self.assertEqual([(t['kind'], t['cols']) for t in tables],
+                         [('study', 5), ('study', 4), ('study', 4), ('vocab', 5), ('plain', 2)])
+        numbered, short, long, vocab, plain = tables
+        for table in tables:
+            self.assertEqual((table['layout'], table['align'], table['wordBreak'], table['wrap']),
+                             ('fixed', 'top', 'keep-all', 'anywhere'))
+        self.assertLessEqual(short['height'], 2 * short['lineHeight'])
+        for table in (short, long):
+            self.assertGreaterEqual(table['widths'][0], .20 * table['width'])
+            for actual, ratio in zip(table['widths'], (.22, .24, .22, .32)):
+                self.assertAlmostEqual(actual / table['width'], ratio, delta=.01)
+            self.assertEqual(table['overflow'], width < 768)
+            if width >= 768:
+                self.assertAlmostEqual(table['width'], table['available'], delta=1)
+        for a, b in zip(short['lefts'], long['lefts']):
+            self.assertAlmostEqual(a, b, delta=1)
+        self.assertAlmostEqual(numbered['widths'][0], 4 * numbered['fontSize'], delta=1)
+        remaining = sum(numbered['widths'][1:])
+        for actual, ratio in zip(numbered['widths'][1:], (.22, .24, .22, .32)):
+            self.assertAlmostEqual(actual / remaining, ratio, delta=.01)
+        self.assertEqual(vocab['widths'][-1], max(vocab['widths']))
+        self.assertGreater(vocab['widths'][-1], max(vocab['widths'][:4]))
+        self.assertAlmostEqual(*plain['widths'], delta=1)
+        for actual in plain['widths']:
+            self.assertGreaterEqual(actual, 9 * plain['fontSize'] - 1)
+        if width < 768:
+            wrapper = reader.locator('.pack-table').nth(1)
+            self.assertGreater(wrapper.evaluate('el => {el.scrollLeft = 100; return el.scrollLeft}'), 0)
+            wrapper.evaluate('el => el.scrollLeft = 0')
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
         size = reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
         page.locator("#packLarger").click()
         self.assertEqual(reader.locator("#packBody").evaluate("el => parseFloat(getComputedStyle(el).fontSize)"), size+1)

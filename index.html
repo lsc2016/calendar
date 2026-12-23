@@ -214,9 +214,12 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .pack-reader h2{margin:0 0 12px}
 .pack-body{line-height:1.8;overflow-wrap:anywhere;min-width:0}
 .pack-body p{white-space:pre-wrap}
-.pack-table{overflow-x:auto;max-width:100%;margin:12px 0}
-.pack-table table{border-collapse:collapse;width:max-content;min-width:100%}
-.pack-table th,.pack-table td{border:1px solid var(--line);padding:6px 10px;white-space:nowrap}
+.pack-table{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;margin:12px 0}
+.pack-table table{border-collapse:collapse;width:100%;min-width:var(--pack-table-min);table-layout:fixed;font-size:inherit}
+.pack-table th,.pack-table td{border:1px solid var(--line);padding:6px 10px;white-space:normal;vertical-align:top;word-break:keep-all;overflow-wrap:anywhere;font-size:inherit}
+.pack-table table[data-kind="study"],.pack-table table[data-kind="vocab"]{min-width:max(560px,35em)}
+.pack-table table[data-kind="study"][data-cols="5"]{min-width:max(560px,39em)}
+.pack-table table[data-kind="study"][data-cols="5"] th:first-child,.pack-table table[data-kind="study"][data-cols="5"] td:first-child{width:4em}
 .pack-body blockquote{margin:10px 0;padding-left:12px;border-left:3px solid var(--line)}
 .pack-toc .pack-legacy input{width:auto;accent-color:var(--wood)}
 .pack-entry{margin:8px 0}
@@ -256,9 +259,7 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
   html[data-wide="on"] .grid{grid-template-columns:repeat(7,minmax(0,1fr))}
   html[data-wide="on"] .key table{min-width:0;table-layout:fixed;overflow-wrap:anywhere}
   html[data-wide="on"] .key td.k{white-space:normal}
-  html[data-wide="on"] .pack-table table{width:100%;min-width:0;table-layout:fixed}
-  html[data-wide="on"] .pack-table th,html[data-wide="on"] .pack-table td{white-space:normal;overflow-wrap:anywhere}
-  html[data-wide="on"] .pack-table th:first-child,html[data-wide="on"] .pack-table td:first-child{width:4em}
+  html[data-wide="on"] .pack-table table{width:100%}
   html[data-wide="on"] .pack-body > p{max-width:45em}
   html[data-wide="on"] .method-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
   html[data-wide="on"] .method-group h4{grid-column:1/-1}
@@ -1966,7 +1967,15 @@ function packMarkdown(markdown,headings=[]){
     if(!line.trim()){i++;continue;}
     if(line.includes('|')&&separator(lines[i+1])){
       const row=(value,tag)=>'<tr>'+cells(value).map(cell=>'<'+tag+'>'+inline(cell)+'</'+tag+'>').join('')+'</tr>';
-      let table='<div class="pack-table" tabindex="0" aria-label="가로로 움직이는 표"><table><thead>'+row(line,'th')+'</thead><tbody>';
+      const header=cells(line).map(cell=>cell.replace(/[*_]/g,'').trim()), count=header.length;
+      const labels=header.join('|');
+      const numbered=labels==='번호|원문|병음|한자음|풀이';
+      const kind=numbered||labels==='원문|병음|한자음|풀이'?'study':
+        labels==='간체|번체|병음|음|뜻'?'vocab':'plain';
+      const ratios=kind==='study'?[22,24,22,32]:kind==='vocab'?[14,14,23,14,35]:[];
+      const columns=ratios.map(ratio=>'<col style="width:'+ratio+'%">').join('');
+      const colgroup=ratios.length?'<colgroup>'+(numbered?'<col>':'')+columns+'</colgroup>':'';
+      let table='<div class="pack-table" tabindex="0" aria-label="가로로 움직이는 표"><table data-kind="'+kind+'" data-cols="'+count+'" style="--pack-table-min:'+(count*9)+'em">'+colgroup+'<thead>'+row(line,'th')+'</thead><tbody>';
       i+=2;
       while(i<lines.length&&lines[i].trim()&&lines[i].includes('|'))table+=row(lines[i++],'td');
       html.push(table+'</tbody></table></div>');continue;
