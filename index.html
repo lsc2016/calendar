@@ -233,6 +233,20 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
 .pack-entry [role="status"],.pack-heading-feedback{color:var(--wood);font-size:13px;font-weight:normal}
 .pack-heading-add{margin-left:8px;vertical-align:middle}
 .pack-heading-feedback{display:block}
+.pack-body figure{margin:16px 0;padding:12px;background:#fff;color:#303438;border:1px solid #d8dcd5;border-radius:12px;text-align:center;max-width:100%}
+.pack-body figure img{display:block;max-width:100%;height:auto;margin:auto;cursor:zoom-in}
+.pack-body figure img:focus-visible{outline:2px solid #2456a6;outline-offset:3px}
+.pack-body figcaption,.pack-image-missing{font-size:.85em;color:var(--muted)}
+.pack-body figcaption{color:#555;margin-top:6px}
+.pack-body[data-images="off"] figure,.pack-body[data-images="off"] .pack-image-missing{display:none}
+html.pack-image-open{overflow:hidden}
+#packImageDialog{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;border:0;padding:56px 16px 24px;background:rgba(0,0,0,.88);color:white;overflow:auto;overscroll-behavior:contain}
+#packImageDialog[open]{display:flex;align-items:center;justify-content:center}
+#packImageDialog::backdrop{background:transparent}
+#packImageClose{position:absolute;top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);min-width:48px;min-height:48px;font-size:24px;color:white}
+#packImageDialog figure{margin:0;max-width:100%;max-height:100%;display:flex;flex-direction:column;align-items:center;gap:8px;min-height:0}
+#packImageDialog img{max-width:100%;max-height:100%;min-height:0;object-fit:contain;background:white}
+#packImageDialog figcaption{text-align:center;overflow-wrap:anywhere;max-width:100%;overflow:auto;flex-shrink:0;max-height:25vh}
 /* 큰 화면에서만 적용하는 넓은 배치 */
 .wide-mode,#wideWarning{display:none}
 @media (min-width:768px){
@@ -354,6 +368,7 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
       <div class="pack-actions">
         <button id="packPrev">이전 문서</button><button id="packNext">다음 문서</button>
         <button id="packSmaller">글자 작게</button><button id="packLarger">글자 크게</button>
+        <label><input id="packImages" type="checkbox" role="switch" checked>그림 보기</label>
       </div>
       <div class="pack-actions"><button id="packAdd">달력 수련 계획에 추가</button></div>
       <p id="packFeedback" role="status"></p>
@@ -379,6 +394,10 @@ td.k{font-family:var(--serif);font-weight:700;font-size:15px;color:var(--el);whi
     </section>
   </div>
 </div>
+<dialog id="packImageDialog" aria-label="그림 크게 보기">
+  <button id="packImageClose" aria-label="그림 닫기">✕</button>
+  <figure><img id="packImageLarge" alt=""><figcaption id="packImageCaption"></figcaption></figure>
+</dialog>
 
 <script>/**
  * @license
@@ -1738,7 +1757,10 @@ function initMethods(){
 const PACK_LIMIT=30*1024*1024, PACK_SECTIONS=['안내','상편','하편'];
 const PACK_VIEW_KEY='yyhcal.packView.v1', PACK_READ_KEY='yyhcal.packRead.v1';
 const PACK_LEGACY_KEY='yyhcal.packLegacy.v1';
+const PACK_IMAGES_KEY='yyhcal.packImages.v1';
+const PACK_IMAGE_URL=/^data:image\/(?:webp|png|jpeg|gif|svg\+xml);base64,/;
 let packRecord=null, packEnabled=true, packLegacy=false, packReady=false, packBusy=false;
+let packImages=true, packImageOrigin=null, packImagePosition=0;
 let packReading={size:17,last:null,positions:{}}, activePackDoc=null, packScrollTimer;
 let packDb=null;
 function packError(message){
@@ -1772,6 +1794,7 @@ function savePackSettings(){
     localStorage.setItem(PACK_VIEW_KEY,packEnabled?'on':'off');
     localStorage.setItem(PACK_READ_KEY,JSON.stringify(packReading));
     localStorage.setItem(PACK_LEGACY_KEY,packLegacy?'on':'off');
+    localStorage.setItem(PACK_IMAGES_KEY,packImages?'on':'off');
   }catch(err){byId('packSettingsWarning').hidden=false;}
 }
 function rememberPackPosition(){
@@ -1788,6 +1811,9 @@ function validatePack(pack){
   if(!string(pack.title)||!string(pack.createdAt)||!Number.isFinite(Date.parse(pack.createdAt)))
     throw new Error('자료팩 제목 또는 만든 시각이 틀려요');
   if(!Array.isArray(pack.documents)||!pack.documents.length)throw new Error('문서 목록이 비어 있거나 틀려요');
+  if('assets' in pack&&(!pack.assets||Object.getPrototypeOf(pack.assets)!==Object.prototype||
+     Object.entries(pack.assets).some(([key,value])=>!string(key)||typeof value!=='string'||!PACK_IMAGE_URL.test(value))))
+    throw new Error('그림 자료가 틀려요');
   const ids=new Set();
   for(const doc of pack.documents){
     if(!doc||!string(doc.id)||!string(doc.title)||typeof doc.markdown!=='string'||
@@ -1953,7 +1979,7 @@ function renderPackToc(docs){
   if(!list.children.length)list.textContent='찾는 내용이 없어요';
 }
 // 모든 원본 글자는 먼저 이스케이프하고 정해진 마크다운 태그만 생성한다.
-function packMarkdown(markdown,headings=[]){
+function packMarkdown(markdown,headings=[],docId=''){
   const escape=text=>text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   const inline=text=>text.split(/(<[^>]*>)/g).map((part,index)=>index%2?escape(part):
     escape(part).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')
@@ -1961,10 +1987,25 @@ function packMarkdown(markdown,headings=[]){
   const cells=line=>line.trim().replace(/^\||\|$/g,'').split('|').map(cell=>cell.trim());
   const separator=line=>line&&line.includes('|')&&cells(line).every(cell=>/^:?-{3,}:?$/.test(cell));
   const lines=markdown.replace(/\r\n?/g,'\n').split('\n'), html=[];
-  const block=line=>/^\s*(#{1,6}\s+|>|[-+*] |\d+\. |([-*_])\2?\2+)/.test(line);
+  const imageLine=/^\s*!\[([^\]\n]*)\]\(([^)\n]+)\)\s*$/;
+  const block=line=>imageLine.test(line)||/^\s*(#{1,6}\s+|>|[-+*] |\d+\. |([-*_])\2?\2+)/.test(line);
   for(let i=0;i<lines.length;){
     const line=lines[i], heading=line.match(/^(#{1,6})\s+(.+)$/);
     if(!line.trim()){i++;continue;}
+    const image=line.match(imageLine);
+    if(image){
+      const alt=escape(image[1]), path=image[2].trim();
+      const parts=(docId.slice(0,docId.lastIndexOf('/')+1)+path).split('/');
+      const key=parts.filter(part=>part&&part!=='.').join('/');
+      const assets=packRecord?.pack.assets;
+      const src=path&&!/^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(path)&&!path.includes('\\')&&
+        !parts.includes('..')&&assets&&Object.hasOwn(assets,key)?assets[key]:null;
+      html.push(typeof src==='string'&&PACK_IMAGE_URL.test(src)?
+        '<figure><img tabindex="0" role="button" alt="'+alt+'" src="'+escape(src)+'">'+
+          (alt?'<figcaption>'+alt+'</figcaption>':'')+'</figure>':
+        '<p class="pack-image-missing">그림 없음: '+alt+'</p>');
+      i++;continue;
+    }
     if(line.includes('|')&&separator(lines[i+1])){
       const row=(value,tag)=>'<tr>'+cells(value).map(cell=>'<'+tag+'>'+inline(cell)+'</'+tag+'>').join('')+'</tr>';
       const header=cells(line).map(cell=>cell.replace(/[*_]/g,'').trim()), count=header.length;
@@ -2007,6 +2048,27 @@ function packMarkdown(markdown,headings=[]){
   }
   return html.join('');
 }
+function openPackImage(image){
+  const dialog=byId('packImageDialog');
+  if(dialog.open)return;
+  packImageOrigin=image;packImagePosition=window.scrollY;
+  byId('packImageLarge').src=image.src;
+  byId('packImageLarge').alt=image.alt;
+  byId('packImageCaption').textContent=image.alt;
+  byId('packImageCaption').hidden=!image.alt;
+  document.documentElement.classList.add('pack-image-open');
+  dialog.showModal();
+  byId('packImageClose').focus({preventScroll:true});
+}
+function closePackImage(){
+  const dialog=byId('packImageDialog');
+  if(!dialog.open)return;
+  dialog.close();
+  document.documentElement.classList.remove('pack-image-open');
+  packImageOrigin?.focus({preventScroll:true});
+  window.scrollTo(0,packImagePosition);
+  packImageOrigin=null;
+}
 function renderPack(){
   renderPackControls();
   const docs=packDocs();
@@ -2016,6 +2078,7 @@ function renderPack(){
   byId('packReader').hidden=!doc;
   byId('methodSection').hidden=!!doc||!!visible&&!packLegacy;
   if(!doc){
+    closePackImage();
     activePackDoc=null;
     if(visible)renderPackToc(docs);
     return;
@@ -2024,7 +2087,8 @@ function renderPack(){
   activePackDoc=doc;
   byId('packTitle').textContent=doc.title;
   const headings=[];
-  byId('packBody').innerHTML=packMarkdown(doc.markdown,headings);
+  closePackImage();
+  byId('packBody').innerHTML=packMarkdown(doc.markdown,headings,doc.id);
   headings.forEach(({title},index)=>{
     const heading=byId('pack-heading-'+index);
     const feedback=document.createElement('span');feedback.className='pack-heading-feedback';feedback.setAttribute('role','status');
@@ -2047,6 +2111,7 @@ async function initPack(){
   try{
     packEnabled=localStorage.getItem(PACK_VIEW_KEY)!=='off';
     packLegacy=localStorage.getItem(PACK_LEGACY_KEY)==='on';
+    packImages=localStorage.getItem(PACK_IMAGES_KEY)!=='off';
     const saved=JSON.parse(localStorage.getItem(PACK_READ_KEY)||'null');
     if(saved&&typeof saved.positions==='object'&&saved.positions){
       packReading={size:Math.min(28,Math.max(13,Number(saved.size)||17)),last:saved.last,positions:Object.assign(Object.create(null),saved.positions)};
@@ -2062,6 +2127,25 @@ async function initPack(){
     goTab(packEnabled&&packRecord?'methods/pack':'methods',true);
   };
   byId('packSearch').oninput=()=>renderPackToc(packDocs());
+  byId('packImages').checked=packImages;
+  byId('packBody').dataset.images=packImages?'on':'off';
+  byId('packImages').onchange=event=>{
+    const position=window.scrollY;
+    packImages=event.target.checked;
+    byId('packBody').dataset.images=packImages?'on':'off';
+    window.scrollTo(0,position);rememberPackPosition();
+  };
+  byId('packBody').onclick=event=>{
+    if(event.target.matches('figure img'))openPackImage(event.target);
+  };
+  byId('packBody').onkeydown=event=>{
+    if(event.target.matches('figure img')&&(event.key==='Enter'||event.key===' ')){
+      event.preventDefault();openPackImage(event.target);
+    }
+  };
+  byId('packImageClose').onclick=closePackImage;
+  byId('packImageDialog').oncancel=event=>{event.preventDefault();closePackImage();};
+  byId('packImageDialog').onclick=event=>{if(event.target===event.currentTarget)closePackImage();};
   byId('packLegacy').onchange=event=>{
     packLegacy=event.target.checked;savePackSettings();
     byId('methodSection').hidden=!packLegacy;

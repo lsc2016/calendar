@@ -76,9 +76,10 @@ class StaticTests(unittest.TestCase):
         for name in files:
             if not name.startswith("tests/fixtures/"):
                 self.assertFalse(name.endswith(".json.gz") or "studypack" in name.lower(), name)
+                self.assertNotIn(Path(name).suffix.lower(), {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp"}, name)
             if name.endswith(".md"):
                 self.assertTrue(name in ("CLAUDE.md", "진행.md") or
-                                name.startswith(("docs/", "tests/fixtures/study_pack/")), name)
+                                name.startswith(("docs/", "tests/fixtures/study_pack/", "tests/fixtures/study_pack_images/")), name)
 
     def test_preserved_calculations_and_assets(self):
         old = subprocess.check_output(
@@ -712,6 +713,115 @@ class BrowserTests(unittest.TestCase):
         expect(page.locator("#panel-cal")).to_be_visible()
         expect(page.locator("#panel-methods")).to_be_hidden()
         self.assertEqual(errors, [])
+
+    def test_pack_images(self):
+        for width, height in ((390, 844), (768, 1024), (1024, 768)):
+            with self.subTest(width=width), self.browser.new_context(viewport={"width": width, "height": height}) as context:
+                page = context.new_page()
+                requests = []
+                page.on("request", lambda request: requests.append(request.url))
+                page.route("https://fonts.googleapis.com/**", lambda route: route.abort())
+                page.route("https://example.invalid/**", lambda route: route.abort())
+                url = PAGE.as_uri()
+                page.goto(url)
+                page.locator("#tab-methods").click()
+                expect(page.locator("#packImport")).to_be_enabled()
+                with tempfile.TemporaryDirectory() as directory:
+                    output = Path(directory) / "images.json"
+                    subprocess.run([sys.executable, str(PAGE.parent / "tools/make_study_pack.py"),
+                                    str(PAGE.parent / "tests/fixtures/study_pack_images"),
+                                    "-o", str(output)], check=True, capture_output=True)
+                    pack = json.loads(output.read_bytes())
+                svg = pack["assets"]["images/circle.svg"]
+                png = pack["assets"]["images/dot.png"]
+                pack["assets"]["part1/images/circle.svg"] = svg
+                pack["assets"]["part1/images/dot.png"] = png
+                doc = pack["documents"][0]
+                doc["id"] = "part1/01-원"
+                doc["markdown"] = ('# 가짜 원 그리기\n\n' + '가짜 문장\n\n' * 30 +
+                    '![원 <설명> & "인용"](./images/circle.svg)\n'
+                    '![](images/dot.png)\n'
+                    '![누락](images/missing.png)\n![바깥](https://example.invalid/x.png)\n'
+                    '![상위](../images/dot.png)\n![절대](/images/dot.png)\n'
+                    '문장 중간 ![그림](./images/circle.svg) 그대로\n\n' + '가짜 문장\n\n' * 60)
+                picker = page.locator("#packFile")
+                def upload(value):
+                    picker.set_input_files({"name": "images.json", "mimeType": "application/json", "buffer": json.dumps(value).encode()})
+                upload(pack)
+                info = page.locator("#packInfo")
+                expect(info).to_contain_text("문서 2개")
+                original_info = info.inner_text()
+                for invalid in ("javascript:alert(1)", "data:text/html;base64,abc", "https://example.invalid/x.png", [], None):
+                    bad = dict(pack, assets={"x": invalid} if isinstance(invalid, str) else invalid)
+                    upload(bad)
+                    expect(page.locator("#packError")).to_have_text("불러오기 실패 — 그림 자료가 틀려요")
+                    expect(info).to_have_text(original_info)
+                    expect(page.locator("#packImport")).to_be_enabled()
+                page.get_by_role("button", name="가짜 원 그리기", exact=True).click()
+                reader = page.locator("#packReader")
+                images = reader.locator("figure img")
+                expect(images).to_have_count(2)
+                image = images.first
+                expect(image).to_have_attribute("src", svg)
+                expect(images.nth(1)).to_have_attribute("src", png)
+                expect(reader.locator("figure").nth(1).locator("figcaption")).to_have_count(0)
+                expect(reader.locator("figcaption")).to_have_text('원 <설명> & "인용"')
+                expect(reader.locator(".pack-image-missing")).to_have_count(4)
+                expect(reader.locator(".pack-image-missing").nth(1)).to_have_text("그림 없음: 바깥")
+                expect(reader).to_contain_text("문장 중간 ![그림](./images/circle.svg) 그대로")
+                self.assertFalse(any("example.invalid" in request for request in requests))
+                image.scroll_into_view_if_needed()
+                page.wait_for_function("document.querySelector('#packBody img').naturalWidth > 0")
+                address = page.url
+                dialog = page.locator("#packImageDialog")
+                close = page.locator("#packImageClose")
+                for action, dismiss in (("click", "button"), ("Enter", "Escape"), ("Space", "outside")):
+                    image.focus()
+                    position = page.evaluate("scrollY")
+                    if action == "click":
+                        image.click()
+                    else:
+                        image.press(action)
+                    expect(dialog).to_be_visible()
+                    expect(dialog.locator("img")).to_have_attribute("src", svg)
+                    expect(dialog.locator("figcaption")).to_have_text('원 <설명> & "인용"')
+                    expect(close).to_be_in_viewport()
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    self.assertTrue(dialog.locator("img").evaluate("el => el.getBoundingClientRect().right <= innerWidth"))
+                    page.mouse.wheel(0, 500)
+                    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+                    self.assertEqual(page.evaluate("scrollY"), position)
+                    if dismiss == "button":
+                        close.click()
+                    elif dismiss == "Escape":
+                        page.keyboard.press("Escape")
+                    else:
+                        page.mouse.click(2, 2)
+                    expect(dialog).to_be_hidden()
+                    expect(image).to_be_focused()
+                    expect(page).to_have_url(address)
+                    self.assertEqual(page.evaluate("scrollY"), position)
+                toggle = page.locator("#packImages")
+                expect(toggle).to_be_checked()
+                toggle.uncheck()
+                expect(reader.locator("figure:visible")).to_have_count(0)
+                expect(reader.locator(".pack-image-missing:visible")).to_have_count(0)
+                page.reload()
+                expect(toggle).not_to_be_checked()
+                expect(image).to_be_hidden()
+                toggle.check()
+                expect(image).to_be_visible()
+                expect(images.nth(1)).to_be_visible()
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                self.assert_home_visible(page)
+                page.locator("#panel-methods .tab-back").click()
+                expect(page).to_have_url(url+"#methods/pack")
+                page.get_by_role("button", name="가짜 원 그리기", exact=True).click()
+                page.go_back()
+                expect(page).to_have_url(url+"#methods/pack")
+                page.get_by_role("button", name="가짜 원 그리기", exact=True).click()
+                page.locator("#appHome").click()
+                expect(page).to_have_url(url)
 
     def test_pack_unsupported_gzip_and_invalid_version(self):
         context = self.browser.new_context()

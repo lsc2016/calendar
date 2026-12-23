@@ -1,3 +1,4 @@
+import base64
 import gzip
 import json
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/study_pack"
+IMAGE_FIXTURE = ROOT / "tests/fixtures/study_pack_images"
 TOOL = ROOT / "tools/make_study_pack.py"
 
 
@@ -33,6 +35,7 @@ class PackToolTests(unittest.TestCase):
             self.assertEqual(first, second)
             self.assertEqual(first["format"], "yyhcal.studypack")
             self.assertEqual(first["version"], 1)
+            self.assertNotIn("assets", first)
             self.assertEqual(first["title"], "가짜 자료")
             docs = first["documents"]
             self.assertEqual([d["id"] for d in docs], [
@@ -60,3 +63,62 @@ class PackToolTests(unittest.TestCase):
             result = self.run_tool(folder, output)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(output.exists())
+
+    def test_image_assets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output.json"
+            result = self.run_tool(IMAGE_FIXTURE, output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("그림 2개", result.stdout)
+            pack = json.loads(output.read_bytes())
+            self.assertEqual(set(pack["assets"]), {"images/circle.svg", "images/dot.png"})
+            for key, mime in [("images/circle.svg", "svg+xml"), ("images/dot.png", "png")]:
+                prefix, data = pack["assets"][key].split(",", 1)
+                self.assertEqual(prefix, f"data:image/{mime};base64")
+                self.assertEqual(base64.b64decode(data, validate=True), (IMAGE_FIXTURE / key).read_bytes())
+            for doc in pack["documents"]:
+                self.assertEqual(doc["markdown"], (IMAGE_FIXTURE / (doc["id"] + ".md")).read_text())
+            self.assertEqual(sum("circle.svg" in doc["markdown"] for doc in pack["documents"]), 2)
+
+    def test_image_paths_and_external_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "pack"
+            folder.mkdir()
+            nested = folder / "part1"
+            nested.mkdir()
+            png = (IMAGE_FIXTURE / "images/dot.png").read_bytes()
+            outside = root / "밖.png"
+            outside.write_bytes(png)
+            (nested / "outside.png").symlink_to(outside)
+            (nested / "bad.png").write_bytes(b"not PNG")
+            (nested / "bad.bmp").write_bytes(png)
+            (nested / "dot.png").write_bytes(png)
+            doc = nested / "01.md"
+            output = root / "output.json"
+            root_doc = folder / "01.md"
+            root_doc.write_text("![그림](../밖.png)", encoding="utf-8")
+            result = self.run_tool(folder, output)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("오류:", result.stderr)
+            self.assertFalse(output.exists())
+            root_doc.unlink()
+            for link in ("../../밖.png", str(outside), "outside.png", "missing.png", "bad.bmp", "bad.png"):
+                with self.subTest(link=link):
+                    doc.write_text(f"![그림]({link})", encoding="utf-8")
+                    result = self.run_tool(folder, output)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("오류:", result.stderr)
+                    self.assertFalse(output.exists())
+            for link in ("https://example.invalid/x.png", "http://example.invalid/x.png", "//example.invalid/x.png", "data:image/png;base64,abc"):
+                with self.subTest(link=link):
+                    doc.write_text(f"![그림](./dot.png)\n![바깥]({link})", encoding="utf-8")
+                    result = self.run_tool(folder, output)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("묶지 않은 바깥 그림 1개", result.stdout)
+                    self.assertEqual(set(json.loads(output.read_bytes())["assets"]), {"part1/dot.png"})
+            doc.write_text("![바깥](https://example.invalid/x.png)", encoding="utf-8")
+            result = self.run_tool(folder, output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("묶지 않은 바깥 그림 1개", result.stdout)
+            self.assertNotIn("assets", json.loads(output.read_bytes()))
